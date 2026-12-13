@@ -1,10 +1,12 @@
 import { ScanLine } from 'lucide-react';
 
-export function AppHeader() {
+export function AppHeader({ actions }) {
   return (
-    <header className="flex items-center gap-2.5 border-b border-slate-200 bg-white px-4 py-3.5">
+    <header className={'flex items-center gap-2.5 border-b border-slate-200 bg-white px-4 py-3.5' +
+      (actions ? ' dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100' : '')}>
       <span className="rounded-lg bg-teal-50 p-2 text-teal-800"><ScanLine size={19} aria-hidden="true" /></span>
       <h1 className="text-base font-semibold tracking-tight">Refyn Studio</h1>
+      {actions && <div className="ml-auto">{actions}</div>}
     </header>
   );
 }
