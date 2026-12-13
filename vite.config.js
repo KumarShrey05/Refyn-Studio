@@ -1,6 +1,6 @@
-import { copyFileSync } from 'node:fs';
+import { copyFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vite';
+import { build, defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const path = (name) => fileURLToPath(new URL(name, import.meta.url));
@@ -9,11 +9,32 @@ export default defineConfig({
   plugins: [
     react(),
     {
-      name: 'refyn-studio-manifest',
+      name: 'refyn-studio-extension-files',
       buildStart() {
         this.addWatchFile(path('manifest.json'));
+        this.addWatchFile(path('src/services/fileTransfer.js'));
+        for (const file of readdirSync(path('src/content'))) {
+          if (file.endsWith('.js')) this.addWatchFile(path('src/content/' + file));
+        }
       },
-      writeBundle() {
+      async writeBundle() {
+        // Chrome loads manifest content scripts as classic scripts. Bundle
+        // separately so shared helpers cannot create an ES module import here.
+        await build({
+          configFile: false,
+          publicDir: false,
+          build: {
+            target: 'chrome116',
+            outDir: path('dist'),
+            emptyOutDir: false,
+            lib: {
+              entry: path('src/content/index.js'),
+              name: 'RefynStudioContent',
+              formats: ['iife'],
+              fileName: () => 'content.js'
+            }
+          }
+        });
         copyFileSync(path('manifest.json'), path('dist/manifest.json'));
       }
     }
@@ -24,8 +45,7 @@ export default defineConfig({
       input: {
         popup: path('popup.html'),
         sidepanel: path('sidepanel.html'),
-        background: path('src/background/index.js'),
-        content: path('src/content/index.js')
+        background: path('src/background/index.js')
       },
       output: { entryFileNames: '[name].js' }
     }
