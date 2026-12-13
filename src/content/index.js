@@ -1,4 +1,5 @@
 import { parseRequirements } from './requirements.js';
+import { runFileAction } from './applyFile.js';
 
 const selector = 'input[type="file" i]';
 const fields = new Map();
@@ -165,6 +166,18 @@ function onMessage(message, sender, reply) {
       focusRevision,
       fields: Array.from(fields, ([input, field]) => ({ id: field.id, ...describe(input) }))
     });
+  }
+  if (message?.type === 'refyn-studio:prepare-apply' || message?.type === 'refyn-studio:apply') {
+    if (message.documentId !== documentId || typeof message.id !== 'string') {
+      return reply({ error: 'The page changed. Select the target upload field again.' });
+    }
+    if (message.type === 'refyn-studio:prepare-apply' && typeof message.readSource !== 'boolean') return;
+    const input = [...fields].find(([, field]) => field.id === message.id)?.[0];
+    runFileAction(message, input, describe).then(
+      (result) => reply(result),
+      (error) => reply({ error: error.message || 'The website could not replace the file.' })
+    );
+    return true;
   }
   if (message?.type === 'refyn-studio:file' && typeof message.id === 'string') {
     const input = [...fields].find(([, field]) => field.id === message.id)?.[0];
