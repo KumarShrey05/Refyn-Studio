@@ -90,7 +90,7 @@ async function encode(canvas, type, { minBytes, maxBytes }) {
   return { blob: match || best, reached: Boolean(match) };
 }
 
-export async function processImage(file, original, { type, width, height, preserve, limits }) {
+export async function processImage(file, original, { type, width, height, preserve, limits, crop = false }) {
   if (!Object.hasOwn(outputFormats, type)) throw new Error('Select a supported output format.');
   if (file.size > maxBytes || !original.width || !original.height) throw new Error('Choose a readable image within 32 MiB.');
   assertDimensions(original.width, original.height);
@@ -108,7 +108,15 @@ export async function processImage(file, original, { type, width, height, preser
         context.fillRect(0, 0, canvas.width, canvas.height);
       }
       context.imageSmoothingQuality = 'high';
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      if (crop) {
+        const scale = Math.max(canvas.width / bitmap.width, canvas.height / bitmap.height);
+        const sourceWidth = canvas.width / scale;
+        const sourceHeight = canvas.height / scale;
+        context.drawImage(bitmap, (bitmap.width - sourceWidth) / 2, (bitmap.height - sourceHeight) / 2,
+          sourceWidth, sourceHeight, 0, 0, canvas.width, canvas.height);
+      } else {
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      }
     } finally {
       bitmap.close();
     }
