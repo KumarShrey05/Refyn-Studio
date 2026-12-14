@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { RefreshCw, Upload } from 'lucide-react';
-import { AppHeader, WebsiteStatus } from '../components/AppHeader.jsx';
+import { WebsiteStatus } from '../components/AppHeader.jsx';
 import { useWebsite, useWebsiteFile } from '../hooks/useWebsite.js';
 import { emptyRequirements } from '../services/validation.js';
 import { inspectFile } from '../services/images.js';
 import { Requirements } from './Requirements.jsx';
 import { ImageTools } from './ImageTools.jsx';
+import { FixApply } from './FixApply.jsx';
+import { PanelHeader } from './PanelHeader.jsx';
 import { fileSummary, Validation } from './Validation.jsx';
 import '../styles.css';
 
@@ -45,6 +47,16 @@ function SidePanel() {
   const requirements = manual || detected;
   const websiteFile = useWebsiteFile(website, field?.id, !local.file);
   const validationFile = local.file ? metadata : websiteFile.file;
+  const displayLabel = (entry, index) => website.fields.filter(({ label }) => label === entry.label).length > 1
+    ? entry.label + ' (field ' + (index + 1) + ')' : entry.label;
+  const target = field && {
+    id: field.id,
+    label: displayLabel(field, website.fields.indexOf(field)),
+    tabId: website.tabId,
+    windowId: website.windowId,
+    documentId: website.documentId,
+    detected
+  };
 
   function setManual(requirements) {
     setOverrides((current) => {
@@ -66,7 +78,7 @@ function SidePanel() {
 
   return (
     <>
-      <AppHeader />
+      <PanelHeader />
       <main className="mx-auto max-w-xl space-y-3 p-3 sm:p-4">
         <section className="card">
           <div className="flex items-center justify-between gap-2">
@@ -80,7 +92,7 @@ function SidePanel() {
             <label className="block space-y-1">
               <span className="text-xs font-medium">Upload field</span>
               <select className="field" value={field.id} onChange={(event) => setChoice({ key: focusKey, id: event.target.value })}>
-                {website.fields.map(({ id, label }) => <option value={id} key={id}>{label}</option>)}
+                {website.fields.map((entry, index) => <option value={entry.id} key={entry.id}>{displayLabel(entry, index)}</option>)}
               </select>
             </label>
           )}
@@ -111,8 +123,13 @@ function SidePanel() {
             </>
           )}
         </section>
+        {target && (
+          <FixApply key={JSON.stringify([fieldKey, local.revision, requirements, detected])}
+            target={target} file={local.file} fromWebsite={!local.file}
+            requirements={requirements} ready={Boolean(validationFile?.width)} />
+        )}
         {!local.file && websiteFile.file?.width && (
-          <p className="muted px-1">Choose the image locally to resize, compress, or convert it.</p>
+          <p className="muted px-1">Choose the image locally to use the manual image tools.</p>
         )}
         {local.file && metadata?.width > 0 && (
           <ImageTools key={local.revision} file={local.file} metadata={metadata} requirements={requirements} />
