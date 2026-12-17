@@ -4,7 +4,7 @@ import { fixImage } from '../services/fixImage.js';
 import { packFile, unpackFile } from '../services/fileTransfer.js';
 import { Validation } from './Validation.jsx';
 
-export function FixApply({ target, file, fromWebsite, requirements, ready }) {
+export function FixApply({ target, file, fromWebsite, requirements, ready, isSelecting, getSelectionIntent }) {
   const request = useRef(null);
   const [status, setStatus] = useState(null);
   const [output, setOutput] = useState(null);
@@ -19,11 +19,14 @@ export function FixApply({ target, file, fromWebsite, requirements, ready }) {
   }, [output]);
 
   async function apply() {
-    if (request.current) return;
+    if (request.current || isSelecting()) return;
     const operation = {};
+    const selectionIntent = getSelectionIntent();
     request.current = operation;
     const checkCurrent = () => {
-      if (request.current !== operation) throw new Error('Selection changed.');
+      if (request.current !== operation || selectionIntent !== getSelectionIntent()) {
+        throw new Error('The upload field selection changed. Try again on the intended field.');
+      }
     };
     async function send(type, payload) {
       checkCurrent();
@@ -33,7 +36,7 @@ export function FixApply({ target, file, fromWebsite, requirements, ready }) {
       let reply;
       try {
         reply = await chrome.tabs.sendMessage(target.tabId, {
-          ...payload, type, id: target.id, documentId: target.documentId
+          ...payload, type, id: target.id, documentId: target.documentId, focusRevision: target.focusRevision
         }, { frameId: 0 });
       } catch {
         throw new Error('The upload field is unavailable. Refresh the page or download the prepared image.');
