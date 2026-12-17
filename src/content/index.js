@@ -3,9 +3,14 @@ import { runFileAction } from './applyFile.js';
 
 const selector = 'input[type="file" i]';
 const fields = new Map();
-const pending = new Set();
+const identities = new Map();
+const scopeIds = new WeakMap();
+const consumedInputs = new WeakMap();
+let nextScopeId = 1;
+let nextInstance = 1;
+let initialized = false;
 const fileSummaries = new WeakMap();
-const documentId = crypto.randomUUID?.() || String(performance.timeOrigin);
+const documentId = crypto.randomUUID?.() || crypto.getRandomValues(new Uint32Array(4)).join('-');
 let preferredId = null;
 let focusRevision = 0;
 let nextId = 1;
@@ -51,8 +56,15 @@ function placeIndicator(input, field) {
   if (anchor.nextElementSibling !== field.host) anchor.after(field.host);
 }
 
-function createField(input) {
-  const id = String(nextId++);
+function selectField(id) {
+  if (preferredId !== id) {
+    preferredId = id;
+    focusRevision++;
+    notify();
+  }
+}
+
+function createField(input, identity, id = String(nextId++)) {
   const host = document.createElement('span');
   host.style.cssText = 'all:initial!important;display:inline-block!important;margin:2px 4px!important;vertical-align:middle!important';
   const root = host.attachShadow({ mode: 'closed' });
@@ -64,8 +76,9 @@ function createField(input) {
   button.addEventListener('click', async (event) => {
     event.preventDefault();
     event.stopPropagation();
-    preferredId = id;
-    focusRevision++;
+    reconcile();
+    if (fields.get(input)?.id !== id) return;
+    selectField(id);
     try {
       const response = await chrome.runtime.sendMessage({ type: 'refyn-studio:open' });
       if (!response?.ok) throw new Error();
@@ -73,70 +86,136 @@ function createField(input) {
     } catch {
       button.textContent = 'Open via toolbar';
     }
-    notify();
   });
   root.append(button);
-  const field = { id, host };
+  const field = {
+    id, host, identity, htmlId: input.id, name: input.name, form: input.form, instance: nextInstance++
+  };
   fields.set(input, field);
   return field;
 }
 
-const observer = new MutationObserver((records) => {
-  for (const record of records) {
-    if (record.type === 'attributes') {
-      if (record.target.matches(selector) || fields.has(record.target)) pending.add(record.target);
-      else if (record.target.matches('label')) {
-        for (const input of fields.keys()) pending.add(input);
-      }
-      continue;
-    }
-    for (const node of record.addedNodes) {
-      if (node.nodeType !== Node.ELEMENT_NODE) continue;
-      if (node.matches(selector)) pending.add(node);
-      for (const input of node.querySelectorAll(selector)) pending.add(input);
-      if (node.matches('label') || node.querySelector('label')) {
-        for (const input of fields.keys()) pending.add(input);
-      }
-    }
-    if (record.removedNodes.length && fields.size) {
-      for (const [input, field] of fields) {
-        if (!input.isConnected || !field.host.isConnected && input.labels?.length) pending.add(input);
-      }
-    }
-  }
-  if (pending.size && timer === undefined) timer = setTimeout(flush, 60);
-});
-
-function flush() {
-  timer = undefined;
-  for (const input of pending) {
-    const existing = fields.get(input);
-    if (input.isConnected && input.matches(selector)) {
-      placeIndicator(input, existing || createField(input));
-    } else if (existing) {
-      existing.host.remove();
-      fields.delete(input);
-      if (preferredId === existing.id) preferredId = null;
-    }
-  }
-  if (pending.size) notify();
-  pending.clear();
+// Scope names to their owning form. Never infer identity from DOM order,
+// nearby upload widgets or a display label alone.
+function identityOf(input) {
+  if (!input.id && !input.name) return null;
+  const scope = input.form || (!input.id ? input.parentElement : null);
+  if (scope && !scopeIds.has(scope)) scopeIds.set(scope, nextScopeId++);
+  const labels = Array.from(input.labels || [], (label) => label.textContent.trim());
+  return JSON.stringify([scope ? scopeIds.get(scope) : null, input.id, input.name,
+    labels, input.getAttribute('aria-label'), input.getAttribute('aria-labelledby')]);
 }
 
-for (const input of document.querySelectorAll(selector)) pending.add(input);
+function reconcile() {
+  const inputs = Array.from(document.querySelectorAll(selector)).filter((input) =>
+    input.id || consumedInputs.get(input) !== input.parentElement
+  );
+  const current = new Map(inputs.map((input) => [input, identityOf(input)]));
+  const counts = new Map();
+  for (const identity of current.values()) {
+    if (identity !== null) counts.set(identity, (counts.get(identity) || 0) + 1);
+  }
+  // Some upload widgets keep the populated input for submission and hand its
+  // HTML ID to a new, empty sibling. Only transfer the field on an exact match.
+  const newByIdentity = new Map();
+  for (const [input, identity] of current) {
+    if (!fields.has(input) && identity !== null && counts.get(identity) === 1) {
+      newByIdentity.set(identity, input);
+    }
+  }
+  for (const [input, field] of fields) {
+    if (!current.has(input) || !field.htmlId || input.id || !input.files?.length) continue;
+    const successor = newByIdentity.get(field.identity);
+    if (successor?.parentElement === input.parentElement && !successor.files.length &&
+        identities.get(field.identity) === field.id) {
+      consumedInputs.set(input, input.parentElement);
+      current.delete(input);
+    }
+  }
+  // Once a signature is shared, its retired IDs cannot safely be reused.
+  for (const [identity, count] of counts) {
+    if (count > 1) identities.set(identity, null);
+  }
+  for (const [input, field] of fields) {
+    if (!current.has(input)) {
+      field.host.remove();
+      fields.delete(input);
+    } else if (field.identity !== current.get(input)) {
+      if (identities.get(field.identity) === field.id) identities.delete(field.identity);
+      // A live node can also be repurposed. Keep its ID for label updates, but
+      // require a new choice if it lost a previously assigned field identifier.
+      if ((field.htmlId && field.htmlId !== input.id) ||
+          (field.name && field.name !== input.name) || field.form !== input.form) {
+        field.host.remove();
+        fields.delete(input);
+      } else {
+        field.identity = current.get(input);
+        field.htmlId = input.id;
+        field.name = input.name;
+        field.instance = nextInstance++;
+      }
+    }
+  }
+  for (const [input, identity] of current) {
+    if (fields.has(input)) continue;
+    const retiredId = identities.get(identity);
+    const field = createField(input, identity, retiredId || undefined);
+    if (identity !== null && identities.get(identity) !== null) identities.set(identity, field.id);
+  }
+  for (const [input, identity] of current) {
+    if (identity !== null && identities.get(identity) !== null) identities.set(identity, fields.get(input).id);
+  }
+  return [...current.keys()];
+}
+
+const indicatorHosts = new WeakSet();
+let previousFields;
+function describeFields(inputs) {
+  return inputs.map((input) => {
+    const { id, instance } = fields.get(input);
+    return { id, instance, ...describe(input) };
+  });
+}
+function flush() {
+  timer = undefined;
+  const inputs = reconcile();
+  for (const input of inputs) {
+    const field = fields.get(input);
+    indicatorHosts.add(field.host);
+    placeIndicator(input, field);
+  }
+  const snapshot = JSON.stringify(describeFields(inputs));
+  if (snapshot !== previousFields) {
+    previousFields = snapshot;
+    notify();
+  }
+}
+
+const observer = new MutationObserver((records) => {
+  const relevant = records.some((record) => {
+    if (record.type === 'attributes') return !indicatorHosts.has(record.target);
+    if (record.type === 'characterData') return true;
+    return [...record.addedNodes, ...record.removedNodes].some((node) => !indicatorHosts.has(node));
+  });
+  if (relevant && timer === undefined) timer = setTimeout(flush, 60);
+});
+
 flush();
 observer.observe(document.documentElement, {
-  childList: true, subtree: true, attributes: true,
-  attributeFilter: ['type', 'accept', 'aria-describedby', 'aria-labelledby', 'aria-label', 'aria-details', 'id', 'name', 'for', 'hidden']
+  childList: true, subtree: true, characterData: true, attributes: true,
+  attributeFilter: ['type', 'accept', 'aria-describedby', 'aria-labelledby', 'aria-label', 'aria-details',
+    'id', 'name', 'form', 'for', 'hidden', 'disabled', 'webkitdirectory']
 });
 
 function onChange(event) {
+  if (!event.target.matches?.(selector)) return;
   const field = fields.get(event.target);
-  if (field) {
-    preferredId = field.id;
-    focusRevision++;
-    notify();
+  if (event.isTrusted) {
+    reconcile();
+    const current = fields.get(event.target);
+    if (current) selectField(current.id);
   }
+  if (field || fields.has(event.target)) notify();
 }
 document.addEventListener('change', onChange, true);
 
@@ -158,29 +237,48 @@ async function summarize(file) {
 
 function onMessage(message, sender, reply) {
   if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL(''))) return;
-  if (message?.type === 'refyn-studio:fields') {
-    reply({
+  if (!['refyn-studio:fields', 'refyn-studio:select', 'refyn-studio:prepare-apply',
+    'refyn-studio:apply', 'refyn-studio:file'].includes(message?.type)) return;
+
+  if (message.type !== 'refyn-studio:fields' && message.documentId !== documentId) {
+    return reply({ error: 'The page changed. Select the target upload field again.' });
+  }
+  const inputs = reconcile();
+  if (message.type === 'refyn-studio:fields') {
+    if (!initialized && inputs.length) {
+      initialized = true;
+      if (!preferredId && inputs.length === 1) preferredId = fields.get(inputs[0]).id;
+    }
+    return reply({
       host: location.hostname,
       documentId,
       preferredId,
       focusRevision,
-      fields: Array.from(fields, ([input, field]) => ({ id: field.id, ...describe(input) }))
+      fields: describeFields(inputs)
     });
   }
-  if (message?.type === 'refyn-studio:prepare-apply' || message?.type === 'refyn-studio:apply') {
-    if (message.documentId !== documentId || typeof message.id !== 'string') {
-      return reply({ error: 'The page changed. Select the target upload field again.' });
+
+  const input = inputs.find((candidate) => fields.get(candidate).id === message.id);
+  if (message.type === 'refyn-studio:select') {
+    if (!input || focusRevision !== message.focusRevision) {
+      return reply({ error: 'The upload field selection changed or is unavailable. Choose an available field.' });
     }
+    selectField(message.id);
+    return reply({ ok: true, focusRevision });
+  }
+  if (!input || preferredId !== message.id || focusRevision !== message.focusRevision) {
+    return reply({ error: 'The target upload field changed or is unavailable. Select it and try again.' });
+  }
+
+  if (message.type === 'refyn-studio:prepare-apply' || message.type === 'refyn-studio:apply') {
     if (message.type === 'refyn-studio:prepare-apply' && typeof message.readSource !== 'boolean') return;
-    const input = [...fields].find(([, field]) => field.id === message.id)?.[0];
-    runFileAction(message, input, describe).then(
+    runFileAction(message, input, describe, fields.get(input).instance).then(
       (result) => reply(result),
       (error) => reply({ error: error.message || 'The website could not replace the file.' })
     );
     return true;
   }
-  if (message?.type === 'refyn-studio:file' && typeof message.id === 'string') {
-    const input = [...fields].find(([, field]) => field.id === message.id)?.[0];
+  if (message.type === 'refyn-studio:file') {
     const file = input?.files?.[0];
     if (!file) return reply({ file: null });
     const count = input.files.length;

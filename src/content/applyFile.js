@@ -11,12 +11,13 @@ function selectionKey(input) {
   }).join(',');
 }
 
-export async function runFileAction(message, input, describe) {
+export async function runFileAction(message, input, describe, instance) {
   if (!input?.isConnected || input.type !== 'file' || input.matches(':disabled') ||
       input.hasAttribute('webkitdirectory') || !input.files) {
     throw new Error('The selected upload field is no longer available for replacement.');
   }
   const current = {
+    instance,
     selection: selectionKey(input),
     requirements: JSON.stringify(describe(input).requirements)
   };
@@ -27,7 +28,8 @@ export async function runFileAction(message, input, describe) {
     return { snapshot: current, source: file ? await packFile(file) : null };
   }
 
-  if (message.snapshot?.selection !== current.selection ||
+  if (message.snapshot?.instance !== current.instance ||
+      message.snapshot?.selection !== current.selection ||
       message.snapshot?.requirements !== current.requirements) {
     throw new Error('The upload field changed while Refyn Studio was processing. Review it and try again.');
   }
@@ -44,6 +46,7 @@ export async function runFileAction(message, input, describe) {
     input.files?.length === transfer.files.length && input.files[0] === file;
   if (!retained()) throw new Error('This website did not accept the replacement. Download the image and select it manually.');
   input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+  if (!retained()) throw new Error('The website cleared or replaced the file. Download the image and select it manually.');
   input.dispatchEvent(new Event('change', { bubbles: true }));
   // Give event handlers and their immediate follow-up work time to keep or clear the file.
   await new Promise((resolve) => setTimeout(resolve, 0));
