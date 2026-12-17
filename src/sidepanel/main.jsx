@@ -33,14 +33,11 @@ function useLocalFile(file) {
 
 function SidePanel() {
   const website = useWebsite();
-  const [choice, setChoice] = useState(null);
   const [overrides, setOverrides] = useState(null);
   const [local, setLocal] = useState({ file: null, revision: 0 });
   const metadata = useLocalFile(local.file);
   const documentKey = website.tabId + '/' + (website.documentId || '');
-  const focusKey = documentKey + '/' + website.focusRevision;
-  const chosenId = choice?.key === focusKey ? choice.id : website.preferredId;
-  const field = website.fields.find(({ id }) => id === chosenId) || website.fields[0];
+  const field = website.fields.find(({ id }) => id === website.preferredId);
   const fieldKey = documentKey + '/' + (field?.id || '');
   const detected = field?.requirements || emptyRequirements;
   const manual = overrides?.documentKey === documentKey ? overrides.byField.get(field?.id) : null;
@@ -55,6 +52,7 @@ function SidePanel() {
     tabId: website.tabId,
     windowId: website.windowId,
     documentId: website.documentId,
+    focusRevision: website.focusRevision,
     detected
   };
 
@@ -88,14 +86,18 @@ function SidePanel() {
             </button>
           </div>
           <div className="muted"><WebsiteStatus website={website} /></div>
-          {field && (
+          {website.fields.length > 0 && (
             <label className="block space-y-1">
               <span className="text-xs font-medium">Upload field</span>
-              <select className="field" value={field.id} onChange={(event) => setChoice({ key: focusKey, id: event.target.value })}>
+              <select className="field" value={website.pendingFieldId || field?.id || ''} onChange={(event) => website.selectField(event.target.value)}>
+                <option value="" disabled>Select an upload field</option>
                 {website.fields.map((entry, index) => <option value={entry.id} key={entry.id}>{displayLabel(entry, index)}</option>)}
               </select>
             </label>
           )}
+          {website.selectionError && <p className="feedback" role="alert">{website.selectionError}</p>}
+          {website.preferredId && !field &&
+            <p className="feedback" role="alert">The selected upload field is unavailable. Choose an available field.</p>}
         </section>
         <Requirements key={fieldKey} detected={detected} manual={manual}
           setManual={setManual} />
@@ -124,9 +126,10 @@ function SidePanel() {
           )}
         </section>
         {target && (
-          <FixApply key={JSON.stringify([fieldKey, local.revision, requirements, detected])}
+          <FixApply key={JSON.stringify([fieldKey, website.focusRevision, local.revision, requirements, detected])}
             target={target} file={local.file} fromWebsite={!local.file}
-            requirements={requirements} ready={Boolean(validationFile?.width)} />
+            requirements={requirements} ready={Boolean(validationFile?.width) && !website.selecting}
+            isSelecting={website.isSelecting} getSelectionIntent={website.getSelectionIntent} />
         )}
         {!local.file && websiteFile.file?.width && (
           <p className="muted px-1">Choose the image locally to use the manual image tools.</p>
