@@ -3,6 +3,34 @@
 All notable changes to this project are documented in this file.
 The format follows Keep a Changelog and the project uses semantic versioning.
 
+## [1.1.1] - 2026-12-18
+
+### Added
+
+- Added instance tracking to input fields to ensure reliable targeting during DOM updates.
+- Added validation check after input events to detect if a website has cleared or replaced a file.
+
+### Improved
+
+- Enhanced field selection persistence across page updates and reordered elements.
+- Improved reconciliation of live DOM elements when handling apply requests.
+
+### Fixed
+
+- Fixed an issue where target fields would revert to the first available input after an upload.
+- Fixed race conditions where multiple field choices could conflict during in-flight operations.
+- Fixed identification logic for recreated input fields to prevent stale targeting.
+
+### Changed
+
+- Updated internal dependency versions for @babel/core and related packages.
+
+### Known limitations
+
+- File detection is limited to standard inputs in the top-level document.
+- Some websites may clear selections or ignore synthetic events used for file assignment.
+- Retains existing 32 MiB transfer limit.
+
 ## [1.1.0] - 2026-12-13
 
 ### Added
