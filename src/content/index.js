@@ -1,5 +1,6 @@
 import { parseRequirements } from './requirements.js';
 import { runFileAction } from './applyFile.js';
+import { createIndicator, isIndicator, placeIndicators } from './indicator.js';
 
 const selector = 'input[type="file" i]';
 const fields = new Map();
@@ -42,20 +43,6 @@ function describe(input) {
   };
 }
 
-function isVisible(element) {
-  return element.getClientRects().length && getComputedStyle(element).visibility === 'visible';
-}
-
-function placeIndicator(input, field) {
-  const label = Array.from(input.labels || []).find(isVisible);
-  const anchor = label || (isVisible(input) ? input.closest('label, button, a') || input : null);
-  if (!anchor || !anchor.parentElement || anchor.parentElement.closest('label, button, a')) {
-    field.host.remove();
-    return;
-  }
-  if (anchor.nextElementSibling !== field.host) anchor.after(field.host);
-}
-
 function selectField(id) {
   if (preferredId !== id) {
     preferredId = id;
@@ -65,29 +52,14 @@ function selectField(id) {
 }
 
 function createField(input, identity, id = String(nextId++)) {
-  const host = document.createElement('span');
-  host.style.cssText = 'all:initial!important;display:inline-block!important;margin:2px 4px!important;vertical-align:middle!important';
-  const root = host.attachShadow({ mode: 'closed' });
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.textContent = 'Refyn Studio';
-  button.title = 'Check files for this upload field';
-  button.style.cssText = 'all:revert;font:600 11px system-ui;color:#164e63;background:#ecfeff;border:1px solid #a5dbe1;border-radius:5px;padding:3px 6px;cursor:pointer';
-  button.addEventListener('click', async (event) => {
-    event.preventDefault();
-    event.stopPropagation();
+  const host = createIndicator(async () => {
     reconcile();
-    if (fields.get(input)?.id !== id) return;
+    if (fields.get(input)?.id !== id) return false;
     selectField(id);
-    try {
-      const response = await chrome.runtime.sendMessage({ type: 'refyn-studio:open' });
-      if (!response?.ok) throw new Error();
-      button.textContent = 'Refyn Studio';
-    } catch {
-      button.textContent = 'Open via toolbar';
-    }
+    const response = await chrome.runtime.sendMessage({ type: 'refyn-studio:open' });
+    if (!response?.ok) throw new Error('Use the toolbar to open Refyn Studio.');
+    return true;
   });
-  root.append(button);
   const field = {
     id, host, identity, htmlId: input.id, name: input.name, form: input.form, instance: nextInstance++
   };
@@ -168,7 +140,6 @@ function reconcile() {
   return [...current.keys()];
 }
 
-const indicatorHosts = new WeakSet();
 let previousFields;
 function describeFields(inputs) {
   return inputs.map((input) => {
@@ -179,11 +150,7 @@ function describeFields(inputs) {
 function flush() {
   timer = undefined;
   const inputs = reconcile();
-  for (const input of inputs) {
-    const field = fields.get(input);
-    indicatorHosts.add(field.host);
-    placeIndicator(input, field);
-  }
+  placeIndicators(inputs, fields, selector);
   const snapshot = JSON.stringify(describeFields(inputs));
   if (snapshot !== previousFields) {
     previousFields = snapshot;
@@ -191,20 +158,34 @@ function flush() {
   }
 }
 
+function scheduleFlush() {
+  if (timer === undefined) timer = setTimeout(flush, 60);
+}
+
 const observer = new MutationObserver((records) => {
   const relevant = records.some((record) => {
-    if (record.type === 'attributes') return !indicatorHosts.has(record.target);
+    if (record.type === 'attributes') {
+      const { target, attributeName } = record;
+      if (isIndicator(target)) return false;
+      if (attributeName === 'style' || attributeName === 'class') {
+        return target.matches('input, label, button, [role], [aria-controls], [aria-owns]') ||
+          Boolean(target.querySelector(selector));
+      }
+      return true;
+    }
     if (record.type === 'characterData') return true;
-    return [...record.addedNodes, ...record.removedNodes].some((node) => !indicatorHosts.has(node));
+    return [...record.addedNodes, ...record.removedNodes].some((node) => !isIndicator(node) || !node.isConnected && fields.size &&
+      [...fields.values()].some(({ host }) => host === node && record.target.isConnected));
   });
-  if (relevant && timer === undefined) timer = setTimeout(flush, 60);
+  if (relevant) scheduleFlush();
 });
 
 flush();
 observer.observe(document.documentElement, {
   childList: true, subtree: true, characterData: true, attributes: true,
   attributeFilter: ['type', 'accept', 'aria-describedby', 'aria-labelledby', 'aria-label', 'aria-details',
-    'id', 'name', 'form', 'for', 'hidden', 'disabled', 'webkitdirectory']
+    'id', 'name', 'form', 'for', 'hidden', 'disabled', 'webkitdirectory',
+    'class', 'style', 'role', 'inert', 'aria-controls', 'aria-owns']
 });
 
 function onChange(event) {
@@ -218,6 +199,7 @@ function onChange(event) {
   if (field || fields.has(event.target)) notify();
 }
 document.addEventListener('change', onChange, true);
+window.addEventListener('resize', scheduleFlush);
 
 async function summarize(file) {
   const detail = { name: file.name, size: file.size, type: file.type };
@@ -272,7 +254,14 @@ function onMessage(message, sender, reply) {
 
   if (message.type === 'refyn-studio:prepare-apply' || message.type === 'refyn-studio:apply') {
     if (message.type === 'refyn-studio:prepare-apply' && typeof message.readSource !== 'boolean') return;
-    runFileAction(message, input, describe, fields.get(input).instance).then(
+    const resolveTarget = () => {
+      const current = reconcile().find((candidate) => fields.get(candidate).id === message.id);
+      if (!current || preferredId !== message.id || focusRevision !== message.focusRevision) {
+        throw new Error('The target upload field changed or is unavailable. Select it and try again.');
+      }
+      return { input: current, instance: fields.get(current).instance };
+    };
+    runFileAction(message, describe, resolveTarget).then(
       (result) => reply(result),
       (error) => reply({ error: error.message || 'The website could not replace the file.' })
     );
@@ -293,5 +282,6 @@ window.addEventListener('pagehide', (event) => {
   observer.disconnect();
   clearTimeout(timer);
   document.removeEventListener('change', onChange, true);
+  window.removeEventListener('resize', scheduleFlush);
   chrome.runtime.onMessage.removeListener(onMessage);
 });
