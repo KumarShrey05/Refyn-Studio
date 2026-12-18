@@ -1,21 +1,44 @@
 export const emptyRequirements = { formats: [], minBytes: null, maxBytes: null, width: null, height: null };
 
 const mimeExtensions = {
-  'image/jpeg': ['.jpg', '.jpeg', '.jfif'],
+  'image/jpeg': ['.jpg', '.jpeg', '.jfif', '.jpe'],
   'image/png': ['.png'],
   'image/webp': ['.webp'],
   'image/gif': ['.gif'],
   'image/bmp': ['.bmp'],
   'image/tiff': ['.tiff', '.tif'],
+  'image/heic': ['.heic'],
+  'image/heif': ['.heif'],
   'image/avif': ['.avif'],
   'image/svg+xml': ['.svg'],
   'application/pdf': ['.pdf'],
+  'application/msword': ['.doc'],
+  'application/vnd.ms-excel': ['.xls'],
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
   'text/plain': ['.txt'],
   'text/csv': ['.csv'],
   'application/zip': ['.zip']
 };
+
+export function formatGroups(requirements) {
+  return requirements.formatGroups || (requirements.formats.length ? [requirements.formats] : []);
+}
+
+function mimeMatches(token, mime) {
+  return token.endsWith('/*') ? mime.startsWith(token.slice(0, -1)) : token === mime;
+}
+
+export function formatTokensOverlap(a, b) {
+  if (a === b) return true;
+  if (a.startsWith('.') && b.startsWith('.')) return false;
+  if (!a.startsWith('.') && !b.startsWith('.')) return mimeMatches(a, b) || mimeMatches(b, a);
+  const extension = a.startsWith('.') ? a : b;
+  const mime = extension === a ? b : a;
+  const types = Object.keys(mimeExtensions).filter((type) => mimeExtensions[type].includes(extension));
+  if (types.length) return types.some((type) => mimeMatches(mime, type));
+  return !Object.hasOwn(mimeExtensions, mime);
+}
 
 export function formatSize(bytes) {
   if (bytes < 1000) return bytes + ' B';
@@ -47,7 +70,8 @@ export function parseManual(draft) {
 }
 
 export function validate(file, requirements) {
-  const { formats, minBytes, maxBytes, width, height } = requirements;
+  const { minBytes, maxBytes, width, height, minWidth, maxWidth, minHeight, maxHeight, ratio } = requirements;
+  const groups = formatGroups(requirements);
   const extension = /\.[^.]+$/.exec(file.name.toLowerCase())?.[0] || '';
   const mime = (file.type || '').toLowerCase();
   const knownMime = mime && mime !== 'application/octet-stream';
@@ -55,18 +79,20 @@ export function validate(file, requirements) {
   const inferredMime = Object.keys(mimeExtensions).find((key) => mimeExtensions[key].includes(extension));
   const result = (label, state, detail) => ({ label, state, detail });
   let format = result('Format', 'Unknown', 'No format requirement specified.');
-  if (formats.length) {
-    const matches = (token, type) => token.endsWith('/*') ? type.startsWith(token.slice(0, -1)) : token === type;
-    const accepted = formats.some((token) => token.startsWith('.') ? token === extension : matches(token, mime));
-    if (knownExtensions && extension && !knownExtensions.includes(extension) && (accepted || inferredMime)) {
+  if (groups.length) {
+    const missing = groups.filter((formats) => !formats.some((token) =>
+      token.startsWith('.') ? token === extension : mimeMatches(token, mime)
+    ));
+    if (knownExtensions && extension && !knownExtensions.includes(extension) && (!missing.length || inferredMime)) {
       format = result('Format', 'Failed', 'The reported file type and filename extension disagree.');
-    } else if (accepted) {
-      format = result('Format', 'Passed', 'Matches an allowed extension or reported file type.');
-    } else if ((!knownMime && formats.some((token) => !token.startsWith('.'))) ||
-        (!extension && formats.some((token) => token.startsWith('.')))) {
+    } else if (!missing.length) {
+      format = result('Format', 'Passed', 'Matches every allowed-format list.');
+    } else if (missing.every((formats) => formats.some((token) =>
+      token.startsWith('.') ? !extension : !knownMime
+    ))) {
       format = result('Format', 'Unknown', 'The filename extension or reported file type is missing.');
     } else {
-      format = result('Format', 'Failed', 'Allowed formats are ' + formats.join(', ') + '.');
+      format = result('Format', 'Failed', 'Must match ' + missing.map((formats) => formats.join(' or ')).join(' and ') + '.');
     }
   }
   let size = result('File size', 'Unknown', 'No size requirement specified.');
@@ -78,15 +104,41 @@ export function validate(file, requirements) {
     size = result('File size', 'Passed', formatSize(file.size) + ' meets the size requirement.');
   }
   let dimensions = result('Dimensions', 'Unknown', 'No dimensions specified.');
-  if (width || height) {
+  if ([width, height, minWidth, maxWidth, minHeight, maxHeight].some((value) => value != null)) {
     if (!file.width || !file.height) {
       dimensions = result('Dimensions', 'Unknown', 'Image dimensions could not be read.');
-    } else if ((!width || width === file.width) && (!height || height === file.height)) {
-      dimensions = result('Dimensions', 'Passed', file.width + ' × ' + file.height + ' px.');
     } else {
-      const need = [width && width + ' px wide', height && height + ' px high'].filter(Boolean).join(' and ');
-      dimensions = result('Dimensions', 'Failed', 'Required ' + need + '. File is ' + file.width + ' × ' + file.height + ' px.');
+      const checks = [
+        [width, file.width === width, width + ' px wide'],
+        [height, file.height === height, height + ' px high'],
+        [minWidth, file.width >= minWidth, 'at least ' + minWidth + ' px wide'],
+        [maxWidth, file.width <= maxWidth, 'at most ' + maxWidth + ' px wide'],
+        [minHeight, file.height >= minHeight, 'at least ' + minHeight + ' px high'],
+        [maxHeight, file.height <= maxHeight, 'at most ' + maxHeight + ' px high']
+      ];
+      const failed = checks.filter(([value, passed]) => value != null && !passed);
+      const actual = file.width + ' × ' + file.height + ' px.';
+      dimensions = failed.length ? result('Dimensions', 'Failed',
+        'Required ' + failed.map(([, , detail]) => detail).join(' and ') + '. File is ' + actual)
+        : result('Dimensions', 'Passed', actual);
     }
   }
-  return [format, size, dimensions];
+  let aspect = result('Aspect ratio', 'Unknown', 'No aspect ratio specified.');
+  if (ratio) {
+    const [w, h] = ratio;
+    if (!file.width || !file.height) aspect = result('Aspect ratio', 'Unknown', 'Image dimensions could not be read.');
+    else if (file.width * h === file.height * w) aspect = result('Aspect ratio', 'Passed', 'Matches ' + w + ':' + h + '.');
+    else aspect = result('Aspect ratio', 'Failed', 'Required ' + w + ':' + h + '.');
+  }
+  return [format, size, dimensions, aspect];
+}
+
+export function blockingChecks(file, requirements) {
+  const required = [
+    formatGroups(requirements).length > 0,
+    requirements.minBytes != null || requirements.maxBytes != null,
+    ['width', 'height', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight'].some((key) => requirements[key] != null),
+    Boolean(requirements.ratio)
+  ];
+  return validate(file, requirements).filter(({ state }, index) => required[index] && state !== 'Passed');
 }
