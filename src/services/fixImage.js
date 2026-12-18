@@ -1,64 +1,163 @@
 import { inspectFile, processImage, outputFormats } from './images.js';
-import { validate } from './validation.js';
+import { blockingChecks, formatGroups, validate } from './validation.js';
+import { imageLimits, processingBounds, requirementConflict } from './constraints.js';
 
-const alternatives = { 'image/jpeg': ['jpeg', 'jfif'] };
+const alternatives = { 'image/jpeg': ['jpeg', 'jfif', 'jpe'] };
 
-function encoders(file, requirements) {
-  const types = [...new Set([file.type, ...Object.keys(outputFormats)])].filter((type) => Object.hasOwn(outputFormats, type));
-  return types.flatMap((type) => {
-    const extension = [outputFormats[type], ...(alternatives[type] || [])].find((ext) =>
-      !requirements.formats.length || validate({ name: 'image.' + ext, type, size: 0 }, requirements)[0].state === 'Passed'
+function encoders(requirements) {
+  return Object.entries(outputFormats).flatMap(([type, defaultExtension]) => {
+    const extension = [defaultExtension, ...(alternatives[type] || [])].find((ext) =>
+      !formatGroups(requirements).length ||
+      validate({ name: 'image.' + ext, type, size: 0 }, requirements)[0].state === 'Passed'
     );
     return extension ? [{ type, extension }] : [];
   });
 }
 
+export function preparationIssue(requirements) {
+  const conflict = requirementConflict(requirements);
+  if (conflict) return { title: 'Conflicting requirements', detail: conflict };
+  if (!encoders(requirements).length) return {
+    title: 'Unsupported processing', detail: 'Refyn Studio can produce JPEG, PNG and WebP. None matches all allowed formats.'
+  };
+  if (!processingBounds(requirements) || requirements.minBytes > imageLimits.bytes) return {
+    title: 'Unsupported processing', detail: 'Fix & Apply supports up to 8,192 pixels per edge, 24 megapixels and 32 MiB.'
+  };
+  return null;
+}
+
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+const scales = [1, 0.85, 0.65, 0.45, 0.27, 0.12, 1.25, 1.6, 2.2];
+
+function candidateDimensions(original, requirements) {
+  const { bounds: [[minW, maxW], [minH, maxH]], steps } = processingBounds(requirements);
+  const { ratio } = requirements;
+  const { width: w, height: h } = original;
+  let candidates;
+  if (ratio) {
+    const [rw, rh] = ratio;
+    const [min, max] = steps;
+    const preferred = clamp(Math.round(Math.min(w / rw, h / rh)), min, max);
+    candidates = [...scales.map((scale) => clamp(Math.round(preferred * scale), min, max)), min, max]
+      .map((step) => [step * rw, step * rh]);
+  } else {
+    const lower = Math.max(minW / w, minH / h);
+    const upper = Math.min(maxW / w, maxH / h, Math.sqrt(imageLimits.pixels / (w * h)));
+    const preferred = Math.min(upper, Math.max(lower, 1));
+    candidates = [...scales.map((scale) => preferred * scale), lower, upper].map((scale) => {
+      const width = clamp(Math.round(w * scale), minW, Math.min(maxW, Math.floor(imageLimits.pixels / minH)));
+      const height = clamp(Math.round(h * scale), minH, Math.min(maxH, Math.floor(imageLimits.pixels / width)));
+      return [width, height];
+    });
+    // A narrow byte range may require varying the free axis independently.
+    const [width, height] = candidates[0];
+    candidates.push([minW, height], [width, minH], [minW, minH]);
+  }
+  return [...new Map(candidates.map((pair) => [pair.join('x'), pair])).values()];
+}
+
+function resolutionScore(result, original) {
+  // Prefer retaining detail and avoiding needless upscaling. Preserve
+  // transparency on sources that can have it, then compare encoder quality.
+  return Math.min(result.width / original.width, original.width / result.width,
+    result.height / original.height, original.height / result.height);
+}
+
+function fidelity(result, original) {
+  const transparency = result.type !== 'image/jpeg' || original.type === 'image/jpeg' ? 1 : 0.85;
+  return resolutionScore(result, original) * transparency * (0.45 + 0.55 * result.quality);
+}
+
 export async function fixImage(file, requirements, checkCurrent) {
+  const issue = preparationIssue(requirements);
+  if (issue) throw new Error(issue.title + '. ' + issue.detail);
   const metadata = await inspectFile(file);
-  if (!metadata.width || !metadata.height) throw new Error(metadata.issue || 'Choose an image Chrome or Brave can decode.');
+  checkCurrent();
+  if (!metadata.width || !metadata.height) throw new Error(metadata.issue || 'Choose an image the browser can decode.');
+  if (metadata.width > imageLimits.edge || metadata.height > imageLimits.edge ||
+      metadata.width * metadata.height > imageLimits.pixels) {
+    throw new Error('Unsupported processing. The source image exceeds 8,192 pixels per edge or 24 megapixels.');
+  }
 
-  const formats = encoders(file, requirements);
-  if (!formats.length) throw new Error('The allowed formats cannot be produced by Refyn Studio. Supported outputs are JPEG, PNG, and WebP.');
-  const { width, height, minBytes, maxBytes } = requirements;
-  const fixedSize = Boolean(width || height);
-  const configured = [requirements.formats.length, minBytes !== null || maxBytes !== null, fixedSize];
+  const formats = encoders(requirements).sort((a, b) => Number(b.type === file.type) - Number(a.type === file.type));
+  const minBytes = requirements.minBytes ?? null;
+  const maxBytes = Math.min(requirements.maxBytes ?? imageLimits.bytes, imageLimits.bytes);
   let best;
+  let bestScore = -Infinity;
+  let nearest;
   let closest = Infinity;
-  let failure;
+  const measurements = new Map(formats.map(({ type }) => [type, new Map()]));
 
-  // With no required dimensions, try a few smaller or larger sizes only when
-  // encoding at the current dimensions cannot meet the byte requirement.
-  const scales = fixedSize ? [1] : [1, 0.8, 0.6, 0.4, 0.25, 1.25, 1.6];
-  for (const scale of scales) {
-    if (scale < 1 && (maxBytes === null || best && minBytes !== null && best.size < minBytes)) continue;
-    if (scale > 1 && (minBytes === null || best && maxBytes !== null && best.size > maxBytes)) continue;
-    for (const { type, extension } of formats) {
+  async function measure(width, height, { type, extension }) {
+    checkCurrent();
+    const samples = measurements.get(type);
+    const key = width + 'x' + height;
+    if (samples.has(key)) return;
+    samples.set(key, null);
+    let result;
+    try {
+      result = await processImage(file, metadata, {
+        type, width: String(width), height: String(height), preserve: false,
+        crop: true, limits: { minBytes, maxBytes }, checkCurrent
+      });
+    } catch {
       checkCurrent();
-      const scaledWidth = scale === 1 ? '' : String(Math.max(1, Math.round(metadata.width * scale)));
-      let result;
-      try {
-        result = await processImage(file, metadata, {
-          type,
-          width: width ? String(width) : scaledWidth,
-          height: String(height || ''),
-          preserve: !(width && height),
-          crop: Boolean(width && height),
-          limits: { minBytes, maxBytes }
-        });
-      } catch (error) {
-        failure = error;
-        continue;
-      }
-      result.name = result.name.replace(/\.[^.]+$/, '.' + extension);
-      const checks = validate(result, requirements);
-      if (checks.every((check, index) => !configured[index] || check.state === 'Passed')) return { result, checks };
-      const distance = Math.max((minBytes ?? 0) - result.size, result.size - (maxBytes ?? Infinity), 0);
-      if (!best || distance < closest) {
+      return;
+    }
+    checkCurrent();
+    samples.set(key, { width, height, size: result.size });
+    result.name = result.name.replace(/\.[^.]+$/, '.' + extension);
+    const score = fidelity(result, metadata);
+    if (result.reached && !blockingChecks(result, requirements).length) {
+      if (score > bestScore) {
         best = result;
+        bestScore = score;
+      }
+    } else {
+      const distance = Math.max((minBytes ?? 0) - result.size, result.size - maxBytes, 0);
+      if (distance < closest) {
         closest = distance;
+        nearest = result;
       }
     }
   }
-  if (!best) throw failure || new Error('Refyn Studio could not prepare this image.');
-  return { result: best, checks: validate(best, requirements), blocked: true };
+
+  for (const [width, height] of candidateDimensions(metadata, requirements)) {
+    if (resolutionScore({ width, height }, metadata) <= bestScore) continue;
+    for (const format of formats) {
+      await measure(width, height, format);
+      if (bestScore === 1 && best.type === file.type) return { result: best };
+    }
+  }
+
+  // Revisit measured sizes that straddle the byte window. This helps narrow
+  // size ranges, especially with PNG where an encoder quality slider cannot.
+  if (!best && minBytes !== null) {
+    for (const format of formats) {
+      const samples = measurements.get(format.type);
+      for (let attempt = 0; attempt < 4 && !best; attempt++) {
+        const measured = [...samples.values()].filter(Boolean);
+        let candidate;
+        let gap = Infinity;
+        for (const small of measured.filter(({ size }) => size < minBytes)) {
+          for (const large of measured.filter(({ size }) => size > maxBytes)) {
+            if (small.width > large.width || small.height > large.height) continue;
+            const [rw, rh] = requirements.ratio || [1, 1];
+            const width = Math.floor((small.width + large.width) / (2 * rw)) * rw;
+            const height = Math.floor((small.height + large.height) / (2 * rh)) * rh;
+            const distance = large.width * large.height - small.width * small.height;
+            if (distance < gap && !samples.has(width + 'x' + height)) {
+              candidate = [width, height];
+              gap = distance;
+            }
+          }
+        }
+        if (!candidate) break;
+        await measure(...candidate, format);
+      }
+    }
+  }
+  if (best) return { result: best };
+  if (!nearest) throw new Error('Refyn Studio could not encode this image in an allowed format.');
+  return { result: nearest, blocked: true };
 }

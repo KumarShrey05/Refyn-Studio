@@ -1,11 +1,11 @@
+import { imageLimits } from './constraints.js';
+
 export const outputFormats = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
   'image/webp': 'webp'
 };
-const maxBytes = 32 * 1024 ** 2;
-const maxPixels = 24_000_000;
-const maxEdge = 8192;
+const { bytes: maxBytes, pixels: maxPixels, edge: maxEdge } = imageLimits;
 
 function assertDimensions(width, height) {
   if (width < 1 || height < 1 || width > maxEdge || height > maxEdge || width * height > maxPixels) {
@@ -56,41 +56,41 @@ export function outputDimensions(original, widthText, heightText, preserve) {
   return { width: finalWidth, height: finalHeight };
 }
 
-async function encode(canvas, type, { minBytes, maxBytes }) {
+async function encode(canvas, type, { minBytes, maxBytes }, checkCurrent) {
   const sample = async (quality) => {
+    checkCurrent?.();
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, quality));
     if (!blob || blob.type !== type) throw new Error('Chrome could not encode the selected format.');
     return blob;
   };
   const lower = minBytes ?? 0;
   const upper = maxBytes ?? Infinity;
-  let best = await sample(1);
-  if (best.size <= upper || type === 'image/png') {
-    return { blob: best, reached: best.size >= lower && best.size <= upper };
+  let best = { blob: await sample(1), quality: 1 };
+  const distance = (size) => Math.max(lower - size, size - upper, 0);
+  if (!distance(best.blob.size) || type === 'image/png' || (best.blob.size < lower && !checkCurrent)) {
+    return { ...best, reached: !distance(best.blob.size) };
   }
 
-  // Search a fixed number of times. Keep the highest measured quality in range
-  // and the closest measured size for feedback when no candidate fits.
+  // Encoder sizes can be non-monotonic. Sample coarse points and then
+  // refine the upper byte boundary with a fixed number of encodes.
   let low = 0;
   let high = 1;
-  let match = null;
-  const distance = (size) => Math.max(lower - size, size - upper, 0);
+  const samples = checkCurrent ? [0, 0.25, 0.5, 0.75, 0.9] : [0];
   for (let step = 0; step < 11; step++) {
-    const quality = step === 0 ? 0 : (low + high) / 2;
+    const quality = samples[step] ?? (low + high) / 2;
     const blob = await sample(quality);
-    if (distance(blob.size) < distance(best.size)) best = blob;
-    if (blob.size <= upper) {
-      if (blob.size >= lower) match = blob;
-      low = quality;
-    } else {
-      high = quality;
-      if (step === 0) break;
+    const gap = distance(blob.size);
+    if (gap < distance(best.blob.size) || (gap === distance(best.blob.size) && quality > best.quality)) {
+      best = { blob, quality };
     }
+    if (blob.size <= upper) low = Math.max(low, quality);
+    else if (quality > low) high = Math.min(high, quality);
+    if (!checkCurrent && quality === 0 && blob.size > upper) break;
   }
-  return { blob: match || best, reached: Boolean(match) };
+  return { ...best, reached: !distance(best.blob.size) };
 }
 
-export async function processImage(file, original, { type, width, height, preserve, limits, crop = false }) {
+export async function processImage(file, original, { type, width, height, preserve, limits, crop = false, checkCurrent }) {
   if (!Object.hasOwn(outputFormats, type)) throw new Error('Select a supported output format.');
   if (file.size > maxBytes || !original.width || !original.height) throw new Error('Choose a readable image within 32 MiB.');
   assertDimensions(original.width, original.height);
@@ -120,9 +120,9 @@ export async function processImage(file, original, { type, width, height, preser
     } finally {
       bitmap.close();
     }
-    const { blob, reached } = await encode(canvas, type, limits);
+    const { blob, quality, reached } = await encode(canvas, type, limits, checkCurrent);
     const name = (file.name.replace(/\.[^.]+$/, '') || 'image') + '-refyn-studio.' + outputFormats[type];
-    return { ...dimensions, name, type, size: blob.size, blob, reached };
+    return { ...dimensions, name, type, size: blob.size, blob, quality, reached };
   } finally {
     canvas.width = 0;
     canvas.height = 0;
