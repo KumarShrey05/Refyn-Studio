@@ -1,63 +1,124 @@
+import { parseRatio } from '../services/constraints.js';
+
 const quantity = '(\\d+(?:\\.\\d+)?)';
 const unit = '(bytes?|[kmg]i?b|b)';
 const amount = quantity + '\\s*' + unit;
-const flags = 'i';
 const knownFormats = 'jpe?g|jfif|png|webp|gif|bmp|tiff?|heic|heif|avif|svg|pdf|docx?|xlsx?|csv|txt|zip';
 const formatToken = '\\.?(?:' + knownFormats + ')\\b';
 const formatList = formatToken + '(?:\\s*(?:,\\s*(?:(?:or|and)\\s+)?|/|or\\b|and\\b)\\s*' + formatToken + ')*';
-const formatPattern = new RegExp(formatToken, 'gi');
+const pair = '(\\d{1,6})\\s*(?:px\\s*)?[×x]\\s*(\\d{1,6})';
+const pixels = '(?:px|pixels?)';
+const separator = '\\s*(?:must be|is|of)?\\s*[:=]?\\s*';
 
 function bytes(number, label) {
   const suffix = label.toLowerCase();
   const exponent = 'kmg'.indexOf(suffix[0]) + 1;
   const base = suffix.includes('i') ? 1024 : 1000;
-  const value = Number(number) * base ** exponent;
-  return Number.isSafeInteger(Math.round(value)) && value > 0 ? Math.round(value) : null;
+  const value = Math.round(Number(number) * base ** exponent);
+  return Number.isSafeInteger(value) ? value : null;
 }
 
 export function parseRequirements(accept, instructions) {
-  const text = instructions.replace(/\s+/g, ' ');
-  let formats = accept.toLowerCase().split(',').map((token) => token.trim())
-    .filter((token) => /^(?:\.[\w+-]+|[\w.+-]+\/(?:[\w.+-]+|\*))$/.test(token));
-  const formatClause = new RegExp(
+  let text = instructions.replace(/\s+/g, ' ');
+  const groups = [];
+  function addFormats(tokens) {
+    const group = [...new Set(tokens)];
+    if (group.length && !groups.some((prior) => prior.length === group.length && group.every((token) => prior.includes(token)))) {
+      groups.push(group);
+    }
+  }
+  addFormats(accept.toLowerCase().split(',').map((token) => token.trim())
+    .filter((token) => /^(?:\.[\w+-]+|[\w.+-]+\/(?:[\w.+-]+|\*))$/.test(token)));
+  const formatClauses = new RegExp(
     '\\b(?:allowed\\s+(?:file\\s+)?(?:formats?|types?|extensions?)|(?:supported|accepted)\\s+(?:formats?|types?|extensions?)|(?:file\\s+)?formats?|file\\s+types?)\\s*[:=]\\s*(' + formatList +
-    ')|\\bonly\\s+(' + formatList + ')|\\b(' + formatList + ')\\s+(?:files?\\s+)?(?:only|allowed|accepted)\\b',
-    flags
-  ).exec(text);
-  if (!formats.length && formatClause) {
-    const matches = (formatClause[1] || formatClause[2] || formatClause[3]).match(formatPattern) || [];
-    formats = matches.map((format) => format.replace(/^\./, '').toLowerCase()).flatMap((format) =>
-      /^jpe?g$/.test(format) ? ['.jpg', '.jpeg'] : ['.' + format]);
+    ')|\\bonly\\s+(?:upload\\s+)?(' + formatList + ')|\\b(' + formatList + ')\\s+(?:files?\\s+)?(?:only|allowed|accepted)\\b', 'gi');
+  for (const clause of text.matchAll(formatClauses)) {
+    const tokens = (clause[1] || clause[2] || clause[3]).match(new RegExp(formatToken, 'gi')) || [];
+    addFormats(tokens.flatMap((token) => {
+      const format = token.replace(/^\./, '').toLowerCase();
+      return /^jpe?g$/.test(format) ? ['.jpg', '.jpeg'] : ['.' + format];
+    }));
   }
 
-  const range = new RegExp(
-    '(?:\\b(?:file\\s+size|size)\\b\\s*(?:must be\\s*)?[:=]?\\s*(?:between\\s+)?|\\bbetween\\s+)' +
-    quantity + '\\s*' + unit + '?\\s*(?:[-–—]|to\\b|and\\b)\\s*' + amount + '\\b', flags
-  ).exec(text);
-  const max = new RegExp(
-    '\\b(?:max(?:imum)?(?:\\s+(?:file\\s+)?size)?|up to|at most|no larger than|(?:file\\s+)?size\\s+limit)\\b\\s*[:=]?\\s*' + amount +
-    '\\b|\\b' + amount + '\\s*(?:max(?:imum)?|limit)\\b', flags
-  ).exec(text);
-  const min = new RegExp(
-    '\\b(?:min(?:imum)?(?:\\s+(?:file\\s+)?size)?|at least|no smaller than)\\b\\s*[:=]?\\s*' + amount +
-    '\\b|\\b' + amount + '\\s*min(?:imum)?\\b', flags
-  ).exec(text);
-  const pairPattern = /\b(\d{1,6})\s*(?:px\s*)?[×x]\s*(\d{1,6})\s*(px|pixels?)?\b/i;
-  const dimensionalText = text.match(/\b(?:dimensions?|resolution|width\s*[×x]\s*height)\b\s*(?:must be\s*)?[:=]?\s*(\d.*)/i);
-  const pair = (dimensionalText?.[1] || text).match(pairPattern);
-  const bounds = /\b(?:min(?:imum)?|max(?:imum)?|at least|at most|up to)\s*(?:(?:image|photo(?:graph)?)\s+)?(?:dimensions?|resolution|width|height|[:=]?\s*\d+\s*(?:px\s*)?[×x])/i.test(text);
-  const exactPair = !bounds && pair && (dimensionalText || pair[3]);
-  const width = !bounds && /\bwidth\b\s*(?:must be\s*)?[:=]?\s*(\d{1,6})\s*(?:px|pixels?)\b/i.exec(text);
-  const height = !bounds && /\bheight\b\s*(?:must be\s*)?[:=]?\s*(\d{1,6})\s*(?:px|pixels?)\b/i.exec(text);
-  const minBytes = range ? bytes(range[1], range[2] || range[4]) : min ? bytes(min[1] || min[3], min[2] || min[4]) : null;
-  const maxBytes = range ? bytes(range[3], range[4]) : max ? bytes(max[1] || max[3], max[2] || max[4]) : null;
-  const conflict = minBytes !== null && maxBytes !== null && minBytes > maxBytes;
-
-  return {
-    formats: [...new Set(formats)],
-    minBytes: conflict ? null : minBytes,
-    maxBytes: conflict ? null : maxBytes,
-    width: Number(exactPair ? pair[1] : width?.[1]) || null,
-    height: Number(exactPair ? pair[2] : height?.[1]) || null
+  const requirements = {
+    formats: [...new Set(groups.flat())], formatGroups: groups,
+    minBytes: null, maxBytes: null, width: null, height: null,
+    minWidth: null, maxWidth: null, minHeight: null, maxHeight: null, ratio: null, issues: []
   };
+  function limit(key, value) {
+    if (value === null) {
+      requirements.issues.push('A stated file size exceeds the supported numeric range.');
+    } else if (requirements[key] === null) {
+      requirements[key] = value;
+    } else {
+      requirements[key] = (key.startsWith('min') ? Math.max : Math.min)(requirements[key], value);
+    }
+  }
+  const range = new RegExp('\\b(?:(?:file\\s+)?size\\s*(?:must be\\s*)?[:=]?\\s*(?:between\\s+)?|between\\s+)' +
+    quantity + '\\s*' + unit + '?\\s*(?:[-–—]|to\\b|and\\b)\\s*' + amount + '\\b', 'gi');
+  text = text.replace(range, (_, start, startUnit, end, endUnit) => {
+    limit('minBytes', bytes(start, startUnit || endUnit));
+    limit('maxBytes', bytes(end, endUnit));
+    return ' ';
+  });
+  const sizeLabels = [
+    ['minBytes', 'min(?:imum)?(?:\\s+(?:allowed\\s+)?(?:file\\s+)?size)?|at least|no smaller than', 'min(?:imum)?'],
+    ['maxBytes', 'max(?:imum)?(?:\\s+(?:allowed\\s+)?(?:file\\s+)?size)?|up to|at most|no larger than|(?:file\\s+)?size\\s+limit', 'max(?:imum)?|limit']
+  ];
+  for (const [key, prefix, suffix] of sizeLabels) {
+    const pattern = new RegExp('\\b(?:' + prefix + ')\\b' + separator + amount + '\\b|\\b' + amount +
+      '\\s*(?:' + suffix + ')\\b', 'gi');
+    for (const match of text.matchAll(pattern)) limit(key, bytes(match[1] || match[3], match[2] || match[4]));
+  }
+
+  const dimension = '(?:dimensions?|resolution|width\\s*[×x]\\s*height)';
+  const dimensionRange = new RegExp('\\b' + dimension + '\\b' + separator +
+    '(?:between\\s+)?' + pair + '\\s*(?:' + pixels + ')?\\s*(?:[-–—]|to\\b|and\\b)\\s*' +
+    pair + '\\b(?:\\s*' + pixels + ')?', 'gi');
+  text = text.replace(dimensionRange, (_, minW, minH, maxW, maxH) => {
+    limit('minWidth', Number(minW));
+    limit('minHeight', Number(minH));
+    limit('maxWidth', Number(maxW));
+    limit('maxHeight', Number(maxH));
+    return ' ';
+  });
+  const qualifiers = [
+    ['min', 'min(?:imum)?|at least|no smaller than'],
+    ['max', 'max(?:imum)?|at most|up to|no larger than']
+  ];
+  for (const [key, qualifier] of qualifiers) {
+    const pairs = new RegExp('\\b(?:' + qualifier + ')\\s*(?:(?:image|photo(?:graph)?)\\s+)?(?:' + dimension +
+      '\\b)?' + separator + pair + '\\s*(?:' + pixels + ')?\\b', 'gi');
+    text = text.replace(pairs, (_, w, h) => {
+      limit(key + 'Width', Number(w));
+      limit(key + 'Height', Number(h));
+      return ' ';
+    });
+    const axes = new RegExp('\\b(?:' + qualifier + ')\\s*(width|height)\\b' + separator +
+      '(\\d{1,6})\\s*(?:' + pixels + ')?\\b', 'gi');
+    text = text.replace(axes, (_, axis, value) => {
+      limit(key + axis[0].toUpperCase() + axis.slice(1).toLowerCase(), Number(value));
+      return ' ';
+    });
+  }
+  function exact(key, value) {
+    if (requirements[key] !== null && String(requirements[key]) !== String(value)) {
+      requirements.issues.push('Different exact ' + (key === 'ratio' ? 'aspect ratios' : key + ' values') + ' are required.');
+    }
+    requirements[key] = value;
+  }
+  const pairs = new RegExp('\\b(?:' + dimension + '\\b' + separator + pair + '\\b|'+ pair + '\\s*' + pixels + '\\b)', 'gi');
+  for (const match of text.matchAll(pairs)) {
+    exact('width', Number(match[1] || match[3]));
+    exact('height', Number(match[2] || match[4]));
+  }
+  const axes = new RegExp('\\b(width|height)\\b' + separator + '(\\d{1,6})\\s*' + pixels + '\\b', 'gi');
+  for (const match of text.matchAll(axes)) exact(match[1].toLowerCase(), Number(match[2]));
+  const ratios = /\baspect\s+ratio\s*(?:must be|is|of)?\s*[:=]?\s*(\d{1,6}\s*[:/]\s*\d{1,6})\b/gi;
+  for (const match of text.matchAll(ratios)) {
+    const ratio = parseRatio(match[1]);
+    if (ratio) exact('ratio', ratio);
+    else requirements.issues.push('The aspect ratio must use positive values.');
+  }
+  return requirements;
 }
