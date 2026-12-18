@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { RefreshCw, Upload } from 'lucide-react';
 import { WebsiteStatus } from '../components/AppHeader.jsx';
 import { useWebsite, useWebsiteFile } from '../hooks/useWebsite.js';
+import { combineRequirements } from '../services/constraints.js';
 import { emptyRequirements } from '../services/validation.js';
 import { inspectFile } from '../services/images.js';
 import { Requirements } from './Requirements.jsx';
@@ -42,6 +43,7 @@ function SidePanel() {
   const detected = field?.requirements || emptyRequirements;
   const manual = overrides?.documentKey === documentKey ? overrides.byField.get(field?.id) : null;
   const requirements = manual || detected;
+  const validationRequirements = combineRequirements(detected, manual);
   const websiteFile = useWebsiteFile(website, field?.id, !local.file);
   const validationFile = local.file ? metadata : websiteFile.file;
   const displayLabel = (entry, index) => website.fields.filter(({ label }) => label === entry.label).length > 1
@@ -120,7 +122,7 @@ function SidePanel() {
               </div>
               {websiteFile.count > 1 && <p className="muted">Showing the first of {websiteFile.count} selected files.</p>}
               {validationFile.issue && <p className="feedback" role="status">{validationFile.issue}</p>}
-              <Validation file={validationFile} requirements={requirements} />
+              <Validation file={validationFile} requirements={validationRequirements} />
               <p className="muted">The website may apply additional checks.</p>
             </>
           )}
@@ -128,7 +130,7 @@ function SidePanel() {
         {target && (
           <FixApply key={JSON.stringify([fieldKey, website.focusRevision, local.revision, requirements, detected])}
             target={target} file={local.file} fromWebsite={!local.file}
-            requirements={requirements} ready={Boolean(validationFile?.width) && !website.selecting}
+            manual={manual} ready={Boolean(validationFile?.width) && !website.selecting}
             isSelecting={website.isSelecting} getSelectionIntent={website.getSelectionIntent} />
         )}
         {!local.file && websiteFile.file?.width && (
