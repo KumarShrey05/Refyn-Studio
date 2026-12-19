@@ -19,6 +19,7 @@ export function parseRatio(value) {
 export function combineRequirements(first, second) {
   if (!second) return first;
   const combined = {
+    forbidPadding: Boolean(first.forbidPadding || second.forbidPadding),
     formats: [...new Set([...first.formats, ...second.formats])],
     formatGroups: [...formatGroups(first), ...formatGroups(second)],
     issues: [...(first.issues || []), ...(second.issues || [])]

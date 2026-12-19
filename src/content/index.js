@@ -36,10 +36,23 @@ function describe(input) {
     const text = parent.textContent.trim();
     if (text.length <= 650) nearby.push(text);
   }
-  const instructions = [...new Set([...labels, ariaLabel, ...references, ...nearby])].join(' • ').slice(0, 2200);
+  const instructions = [...new Set([...labels, ariaLabel, ...references])].filter(Boolean).join(' • ').slice(0, 2200);
+  const confirmedText = parseRequirements('', instructions);
+  const hints = nearby.filter((text) => text && !instructions.includes(text)).at(0);
+  const hinted = hints ? parseRequirements('', hints) : null;
+  const formatAttribute = parseRequirements(input.accept, '').formats.length > 0;
+  const recognized = (value) => value.formats.length || value.issues.length || value.forbidPadding ||
+    Object.entries(value).some(([key, item]) => /^(min|max|width|height|ratio)/.test(key) && item != null);
   return {
     label: (labels.join(' ') || ariaLabel || references[0]?.trim() || input.name || input.id || 'Upload field').slice(0, 100),
-    requirements: parseRequirements(input.accept, instructions)
+    requirements: parseRequirements(input.accept, instructions),
+    evidence: {
+      sources: [
+        formatAttribute && 'File input accept attribute',
+        recognized(confirmedText) && 'Text explicitly linked to this field'
+      ].filter(Boolean),
+      nearbyHint: hinted && recognized(hinted) ? hints.slice(0, 240) : null
+    }
   };
 }
 
@@ -56,7 +69,7 @@ function createField(input, identity, id = String(nextId++)) {
     reconcile();
     if (fields.get(input)?.id !== id) return false;
     selectField(id);
-    const response = await chrome.runtime.sendMessage({ type: 'refyn-studio:open' });
+    const response = await chrome.runtime.sendMessage({ type: 'refyn-studio:open', documentId });
     if (!response?.ok) throw new Error('Use the toolbar to open Refyn Studio.');
     return true;
   });
@@ -178,6 +191,11 @@ const observer = new MutationObserver((records) => {
       [...fields.values()].some(({ host }) => host === node && record.target.isConnected));
   });
   if (relevant) scheduleFlush();
+  // A frame can disappear without changing the top page's field list.
+  if (window === window.top && records.some((record) => [...record.addedNodes, ...record.removedNodes]
+      .some((node) => node.nodeType === Node.ELEMENT_NODE && (node.matches('iframe, frame') || node.querySelector('iframe, frame'))))) {
+    notify();
+  }
 });
 
 flush();
@@ -219,11 +237,15 @@ async function summarize(file) {
 
 function onMessage(message, sender, reply) {
   if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL(''))) return;
-  if (!['refyn-studio:fields', 'refyn-studio:select', 'refyn-studio:prepare-apply',
+  if (!['refyn-studio:fields', 'refyn-studio:select', 'refyn-studio:deactivate', 'refyn-studio:prepare-apply',
     'refyn-studio:apply', 'refyn-studio:file'].includes(message?.type)) return;
 
   if (message.type !== 'refyn-studio:fields' && message.documentId !== documentId) {
     return reply({ error: 'The page changed. Select the target upload field again.' });
+  }
+  if (message.type === 'refyn-studio:deactivate') {
+    focusRevision++;
+    return reply({ ok: true });
   }
   const inputs = reconcile();
   if (message.type === 'refyn-studio:fields') {
