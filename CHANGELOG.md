@@ -3,6 +3,34 @@
 All notable changes to this project are documented in this file.
 The format follows Keep a Changelog and the project uses semantic versioning.
 
+## [1.2.0] - 2026-12-18
+
+### Added
+
+- Constraint solver for validating file-size, format, dimension, and aspect-ratio requirements.
+- Upload preflight check to verify final file bytes against requirements before assignment.
+- Independent inline Refyn Studio indicator with shadow-DOM styling.
+- Conflict detection for contradictory requirements.
+
+### Improved
+
+- Refined indicator placement logic to better support custom controls and dynamic field updates.
+- Enhanced target resolution and snapshot verification during file assignment.
+
+### Changed
+
+- Updated internal file handling to integrate preflight and constraint validation.
+- Refactored indicator rendering to use a dedicated service.
+
+### Removed
+
+- Legacy visibility-based indicator placement logic.
+
+### Known limitations
+
+- Detection is limited to standard file inputs in top-level documents; iframes and shadow roots are not supported.
+- Processing is limited to 32 MiB, 8,192 pixels per edge, and 24 megapixels.
+
 ## [1.1.1] - 2026-12-18
 
 ### Added
