@@ -5,6 +5,10 @@ export function useWebsite() {
   const [refreshCount, setRefreshCount] = useState(0);
   const readRevision = useRef(0);
   const selection = useRef(null);
+  const activeWebsite = useRef(null);
+  const frameChoice = useRef(null);
+  const frameSwitch = useRef(null);
+  const [switchingFrame, setSwitchingFrame] = useState(false);
   const selectionIntent = useRef(0);
   const [pendingChoice, setPendingChoice] = useState(null);
   const [selectionError, setSelectionError] = useState('');
@@ -12,11 +16,12 @@ export function useWebsite() {
     readRevision.current++;
     setRefreshCount((count) => count + 1);
   }, []);
-  const isSelecting = useCallback(() => selection.current !== null, []);
+  const isSelecting = useCallback(() => selection.current !== null || frameSwitch.current !== null, []);
   const getSelectionIntent = useCallback(() => selectionIntent.current, []);
 
   function selectField(id) {
-    const { tabId, documentId, focusRevision } = website;
+    if (frameSwitch.current) return;
+    const { tabId, frameId, documentId, focusRevision } = website;
     const prior = selection.current;
     const sameDocument = prior?.tabId === tabId && prior.documentId === documentId;
     const task = { tabId, documentId, pending: true };
@@ -29,7 +34,7 @@ export function useWebsite() {
       if (selection.current !== task) return revision;
       const response = await chrome.tabs.sendMessage(tabId, {
         type: 'refyn-studio:select', id, documentId, focusRevision: revision
-      }, { frameId: 0 });
+      }, { frameId });
       if (!response?.ok) throw new Error(response?.error || 'The upload field did not respond.');
       return response.focusRevision;
     })().catch((error) => {
@@ -41,23 +46,57 @@ export function useWebsite() {
     });
   }
 
+  const selectFrame = useCallback(async (frameId) => {
+    const active = activeWebsite.current;
+    if (!active || active.frameId === frameId || frameSwitch.current) return;
+    selection.current = null;
+    setPendingChoice(null);
+    const task = {};
+    frameSwitch.current = task;
+    selectionIntent.current++;
+    readRevision.current++;
+    setSwitchingFrame(true);
+    setSelectionError('');
+    try {
+      // Revoke the old document revision before moving the UI to another frame.
+      await chrome.tabs.sendMessage(active.tabId, {
+        type: 'refyn-studio:deactivate', documentId: active.documentId
+      }, { frameId: active.frameId });
+    } catch {
+      // A removed document can no longer process requests.
+    } finally {
+      if (frameSwitch.current === task) {
+        frameChoice.current = { tabId: active.tabId, frameId };
+        task.ready = true;
+        refresh();
+      }
+    }
+  }, [refresh]);
+
   useEffect(() => {
     const onMessage = (message, sender) => {
-      if (sender.id === chrome.runtime.id && sender.tab && sender.frameId === 0 &&
-          message?.type === 'refyn-studio:changed') refresh();
+      if (sender.id !== chrome.runtime.id || !sender.tab ||
+          sender.tab.id !== activeWebsite.current?.tabId) return;
+      if (message?.type === 'refyn-studio:open') selectFrame(sender.frameId);
+      if (message?.type === 'refyn-studio:changed') refresh();
     };
     const onUpdated = (_tabId, change, tab) => {
       if (tab.active && change.status) refresh();
     };
+    const onNavigation = ({ tabId }) => {
+      if (tabId === activeWebsite.current?.tabId) refresh();
+    };
+    chrome.webNavigation?.onCompleted?.addListener(onNavigation);
     chrome.runtime.onMessage.addListener(onMessage);
     chrome.tabs.onActivated.addListener(refresh);
     chrome.tabs.onUpdated.addListener(onUpdated);
     return () => {
+      chrome.webNavigation?.onCompleted?.removeListener(onNavigation);
       chrome.runtime.onMessage.removeListener(onMessage);
       chrome.tabs.onActivated.removeListener(refresh);
       chrome.tabs.onUpdated.removeListener(onUpdated);
     };
-  }, [refresh]);
+  }, [refresh, selectFrame]);
 
   useEffect(() => {
     let cancelled = false;
@@ -67,12 +106,38 @@ export function useWebsite() {
       let tab;
       try {
         [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        const response = await chrome.tabs.sendMessage(tab.id, { type: 'refyn-studio:fields' }, { frameId: 0 });
-        if (!Array.isArray(response?.fields)) throw new Error();
-        if (isCurrent()) setWebsite({ ...response, tabId: tab.id, windowId: tab.windowId, status: 'ready' });
+        const entries = chrome.webNavigation
+          ? await chrome.webNavigation.getAllFrames({ tabId: tab.id })
+          : [{ frameId: 0 }];
+        const responses = await Promise.allSettled((entries || []).filter(({ url }) =>
+          !url || /^https?:/.test(url)).map(async ({ frameId }) => {
+          const response = await chrome.tabs.sendMessage(tab.id, { type: 'refyn-studio:fields' }, { frameId });
+          if (!Array.isArray(response?.fields)) throw new Error();
+          return { ...response, frameId };
+        }));
+        const available = responses.filter(({ status }) => status === 'fulfilled').map(({ value }) => value)
+          .sort((a, b) => a.frameId - b.frameId);
+        const key = 'refyn-studio:frame:' + tab.id;
+        const hint = (await chrome.storage?.session?.get(key).catch(() => null))?.[key];
+        const chosen = frameChoice.current?.tabId === tab.id ? frameChoice.current.frameId : null;
+        const selected = available.find(({ frameId }) => frameId === chosen) ||
+          available.find(({ frameId, documentId }) => chosen === null && frameId === hint?.frameId && documentId === hint?.documentId) ||
+          available.find(({ fields }) => fields.length) || available[0];
+        if (!selected) throw new Error();
+        const frames = available.filter((frame) => frame.fields.length || frame.frameId === selected.frameId)
+          .map(({ frameId, host }) => ({ frameId, host }));
+        if (isCurrent()) {
+          const next = { ...selected, frames, tabId: tab.id, windowId: tab.windowId, status: 'ready' };
+          activeWebsite.current = next;
+          setWebsite(next);
+        }
       } catch {
-        if (isCurrent()) setWebsite({ status: 'unavailable', fields: [], tabId: tab?.id, windowId: tab?.windowId });
+        if (isCurrent()) { activeWebsite.current = null; setWebsite({ status: 'unavailable', fields: [], tabId: tab?.id, windowId: tab?.windowId }); }
       } finally {
+        if (isCurrent() && frameSwitch.current?.ready) {
+          frameSwitch.current = null;
+          setSwitchingFrame(false);
+        }
         if (isCurrent() && selection.current && !selection.current.pending) {
           selection.current = null;
           setPendingChoice(null);
@@ -86,7 +151,7 @@ export function useWebsite() {
   const pendingFieldId = pendingChoice?.tabId === website.tabId && pendingChoice?.documentId === website.documentId
     ? pendingChoice?.id : null;
   return {
-    ...website, refresh, selectField, pendingFieldId, selecting: pendingChoice !== null,
+    ...website, refresh, selectField, selectFrame, pendingFieldId, selecting: pendingChoice !== null || switchingFrame,
     selectionError, isSelecting, getSelectionIntent
   };
 }
@@ -98,7 +163,7 @@ export function useWebsiteFile(website, fieldId, enabled) {
     let cancelled = false;
     chrome.tabs.sendMessage(website.tabId, {
       type: 'refyn-studio:file', id: fieldId, documentId: website.documentId, focusRevision: website.focusRevision
-    }, { frameId: 0 }).then(
+    }, { frameId: website.frameId }).then(
       (response) => {
         if (!cancelled) setSelection({ website, fieldId, file: response?.file || null, count: response?.count, error: Boolean(response?.error) });
       },
