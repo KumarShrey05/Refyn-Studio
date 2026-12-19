@@ -49,21 +49,63 @@ export async function runFileAction(message, describe, resolveTarget) {
   // Resolve again after the asynchronous decode. Assignment follows in the same turn.
   const current = readTarget();
   checkSnapshot(current);
+  if (current.input.ownerDocument.visibilityState === 'hidden') {
+    throw new Error('The target page is no longer visible. Return to that tab and try again.');
+  }
   const { input } = current;
-  const remaining = Array.from(input.files).slice(1);
-  const transfer = new DataTransfer();
-  transfer.items.add(file);
-  for (const existing of remaining) transfer.items.add(existing);
-  input.files = transfer.files;
+  const original = Array.from(input.files);
+  const replacement = [file, ...original.slice(1)];
+  function assign(list) {
+    const transfer = new DataTransfer();
+    for (const item of list) transfer.items.add(item);
+    input.files = transfer.files;
+  }
+  function holds(list) {
+    return input.files?.length === list.length && list.every((item, index) => input.files[index] === item);
+  }
+  function sameTarget() {
+    try {
+      const live = readTarget();
+      return live.input === input && live.snapshot.instance === current.snapshot.instance &&
+        live.snapshot.requirements === current.snapshot.requirements;
+    } catch {
+      return false;
+    }
+  }
+  function rejected(allowRestore) {
+    // Only roll back in the same synchronous attempt, on the same node, and
+    // only when the site left our bytes or an empty selection behind.
+    if (sameTarget() && holds(original)) {
+      return new Error('The site did not retain the replacement. The original selection is intact. Download the image to select it manually.');
+    }
+    if (allowRestore && sameTarget() && (holds(replacement) || holds([]))) {
+      try {
+        assign(original);
+        if (holds(original)) {
+          return new Error('The site did not retain the replacement. The original field selection was restored. Download the image to select it manually.');
+        }
+      } catch {
+        // The website or browser controls whether a file list is writable.
+      }
+    }
+    return new Error('The replacement could not be verified. Check the website field before continuing or select the downloaded image manually.');
+  }
 
-  const retained = () => input.isConnected && input.type === 'file' &&
-    input.files?.length === transfer.files.length && input.files[0] === file;
-  if (!retained()) throw new Error('This website did not accept the replacement. Download the image and select it manually.');
+  try {
+    assign(replacement);
+  } catch {
+    throw rejected(true);
+  }
+  if (!sameTarget() || !holds(replacement)) throw rejected(true);
   input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-  if (!retained()) throw new Error('The website cleared or replaced the file. Download the image and select it manually.');
+  if (!sameTarget() || !holds(replacement)) throw rejected(true);
   input.dispatchEvent(new Event('change', { bubbles: true }));
-  // Give event handlers and their immediate follow-up work time to keep or clear the file.
+  if (!holds(replacement)) throw rejected(true);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  if (!retained()) throw new Error('The website cleared or replaced the file. Download the image and select it manually.');
+  if (!sameTarget() || !holds(replacement)) {
+    // A web widget can consume the file into a separate node after change.
+    // Its eventual acceptance cannot be verified from the original field.
+    throw rejected(false);
+  }
   return { applied: true };
 }
