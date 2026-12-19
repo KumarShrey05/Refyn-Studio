@@ -35,25 +35,23 @@ export async function inspectFile(file) {
   }
 }
 
-export function outputDimensions(original, widthText, heightText, preserve) {
+export function outputDimensions(original, widthText, heightText) {
   const { width, height } = original;
   const targetWidth = widthText === '' ? null : Number(widthText);
   const targetHeight = heightText === '' ? null : Number(heightText);
-  for (const target of [targetWidth, targetHeight]) {
-    if (target !== null && (!Number.isInteger(target) || target < 1 || target > maxEdge)) {
-      throw new Error('Enter whole dimensions between 1 and 8,192 pixels.');
-    }
-  }
-  let finalWidth = targetWidth ?? width;
-  let finalHeight = targetHeight ?? height;
-  if (preserve && (targetWidth || targetHeight)) {
-    // With two values, fit inside the box. With one, derive the other edge.
-    const scale = Math.min(targetWidth ? targetWidth / width : Infinity, targetHeight ? targetHeight / height : Infinity);
-    finalWidth = Math.max(1, Math.round(width * scale));
-    finalHeight = Math.max(1, Math.round(height * scale));
-  }
+  const finalWidth = targetWidth ?? (targetHeight === null ? width : Math.max(1, Math.round(width * targetHeight / height)));
+  const finalHeight = targetHeight ?? (targetWidth === null ? height : Math.max(1, Math.round(height * targetWidth / width)));
+  if (![finalWidth, finalHeight].every(Number.isInteger)) throw new Error('Enter whole-pixel dimensions.');
   assertDimensions(finalWidth, finalHeight);
   return { width: finalWidth, height: finalHeight };
+}
+
+export function resizeLayout(source, target, method = 'fit') {
+  if (method === 'stretch') return { x: 0, y: 0, width: target.width, height: target.height };
+  const scale = Math.min(target.width / source.width, target.height / source.height);
+  const width = source.width * scale;
+  const height = source.height * scale;
+  return { x: (target.width - width) / 2, y: (target.height - height) / 2, width, height };
 }
 
 async function encode(canvas, type, { minBytes, maxBytes }, checkCurrent) {
@@ -90,11 +88,11 @@ async function encode(canvas, type, { minBytes, maxBytes }, checkCurrent) {
   return { ...best, reached: !distance(best.blob.size) };
 }
 
-export async function processImage(file, original, { type, width, height, preserve, limits, crop = false, checkCurrent }) {
+export async function processImage(file, original, { type, width, height, method = 'fit', background = 'transparent', forbidPadding = false, limits, checkCurrent }) {
   if (!Object.hasOwn(outputFormats, type)) throw new Error('Select a supported output format.');
   if (file.size > maxBytes || !original.width || !original.height) throw new Error('Choose a readable image within 32 MiB.');
   assertDimensions(original.width, original.height);
-  const dimensions = outputDimensions(original, width, height, preserve);
+  const dimensions = outputDimensions(original, width, height);
   const canvas = document.createElement('canvas');
   canvas.width = dimensions.width;
   canvas.height = dimensions.height;
@@ -103,20 +101,16 @@ export async function processImage(file, original, { type, width, height, preser
   try {
     const bitmap = await createImageBitmap(file);
     try {
-      if (type === 'image/jpeg') {
+      const layout = resizeLayout(bitmap, dimensions, method);
+      if (forbidPadding && (layout.x > 0.001 || layout.y > 0.001)) {
+        throw new Error('The field instructions prohibit padding. Review the resize options.');
+      }
+      if (type === 'image/jpeg' || background === 'white') {
         context.fillStyle = '#fff';
         context.fillRect(0, 0, canvas.width, canvas.height);
       }
       context.imageSmoothingQuality = 'high';
-      if (crop) {
-        const scale = Math.max(canvas.width / bitmap.width, canvas.height / bitmap.height);
-        const sourceWidth = canvas.width / scale;
-        const sourceHeight = canvas.height / scale;
-        context.drawImage(bitmap, (bitmap.width - sourceWidth) / 2, (bitmap.height - sourceHeight) / 2,
-          sourceWidth, sourceHeight, 0, 0, canvas.width, canvas.height);
-      } else {
-        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      }
+      context.drawImage(bitmap, layout.x, layout.y, layout.width, layout.height);
     } finally {
       bitmap.close();
     }

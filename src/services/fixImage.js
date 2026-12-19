@@ -68,7 +68,7 @@ function fidelity(result, original) {
   return resolutionScore(result, original) * transparency * (0.45 + 0.55 * result.quality);
 }
 
-export async function fixImage(file, requirements, checkCurrent) {
+export async function fixImage(file, requirements, checkCurrent, { method = 'fit', background = 'transparent' } = {}) {
   const issue = preparationIssue(requirements);
   if (issue) throw new Error(issue.title + '. ' + issue.detail);
   const metadata = await inspectFile(file);
@@ -97,8 +97,8 @@ export async function fixImage(file, requirements, checkCurrent) {
     let result;
     try {
       result = await processImage(file, metadata, {
-        type, width: String(width), height: String(height), preserve: false,
-        crop: true, limits: { minBytes, maxBytes }, checkCurrent
+        type, width: String(width), height: String(height), method, background,
+        forbidPadding: requirements.forbidPadding, limits: { minBytes, maxBytes }, checkCurrent
       });
     } catch {
       checkCurrent();
@@ -158,6 +158,8 @@ export async function fixImage(file, requirements, checkCurrent) {
     }
   }
   if (best) return { result: best };
-  if (!nearest) throw new Error('Refyn Studio could not encode this image in an allowed format.');
+  if (!nearest) throw new Error(requirements.forbidPadding && method === 'fit'
+    ? 'No output was found without padding. Review the field instructions and resize options.'
+    : 'Refyn Studio could not encode this image in an allowed format.');
   return { result: nearest, blocked: true };
 }
