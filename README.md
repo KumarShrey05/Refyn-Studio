@@ -1,4 +1,4 @@
-# Refyn-Studio 1.1.1
+# Refyn-Studio 1.2.0
 
 Refyn-Studio is a Chrome extension that detects upload fields and common file requirements on websites. It allows users to validate website selections, choose files locally, and prepare images by resizing, compressing, and converting them to JPEG, PNG, or WebP formats. All image inspection and processing occur locally within the browser.
 
@@ -14,6 +14,10 @@ Websites often have specific file requirements that are difficult to verify befo
 - Validation of images against detected requirements.
 - Direct replacement of files in website upload fields.
 - Side panel interface for managing selections and processing.
+- Constraint solver for file size, format, dimension, and aspect-ratio requirements.
+- Conflict detection for contradictory requirements.
+- Upload preflight checks for final file validation.
+- Redesigned inline indicator for field interaction.
 
 ## Technology Stack
 
@@ -66,4 +70,4 @@ Refyn-Studio uses a Manifest V3 architecture. The popup and side panel are built
 
 ## Current Version
 
-1.1.1
+1.2.0
