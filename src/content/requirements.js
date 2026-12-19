@@ -41,6 +41,7 @@ export function parseRequirements(accept, instructions) {
   }
 
   const requirements = {
+    forbidPadding: /\b(?:no padding|padding (?:is )?(?:not allowed|prohibited)|do not (?:add|use) padding)\b/i.test(text),
     formats: [...new Set(groups.flat())], formatGroups: groups,
     minBytes: null, maxBytes: null, width: null, height: null,
     minWidth: null, maxWidth: null, minHeight: null, maxHeight: null, ratio: null, issues: []
