@@ -25,7 +25,14 @@ export function formatGroups(requirements) {
   return requirements.formatGroups || (requirements.formats.length ? [requirements.formats] : []);
 }
 
+export function normalizeMime(value) {
+  const mime = (value || '').toLowerCase().trim();
+  return ['image/jpg', 'image/pjpeg', 'image/x-jpeg'].includes(mime) ? 'image/jpeg' : mime;
+}
+
 function mimeMatches(token, mime) {
+  token = normalizeMime(token);
+  mime = normalizeMime(mime);
   return token.endsWith('/*') ? mime.startsWith(token.slice(0, -1)) : token === mime;
 }
 
@@ -48,8 +55,9 @@ export function formatSize(bytes) {
 
 export function parseManual(draft) {
   const formats = draft.formats.toLowerCase().split(/[\s,]+/).filter(Boolean).map((token) => {
+    if (/^\.?jpe?g$/.test(token)) return 'image/jpeg';
     if (/^[\w+-]+$/.test(token)) return '.' + token;
-    if (/^(?:\.[\w+-]+|[\w.+-]+\/(?:[\w.+-]+|\*))$/.test(token)) return token;
+    if (/^(?:\.[\w+-]+|[\w.+-]+\/(?:[\w.+-]+|\*))$/.test(token)) return normalizeMime(token);
     throw new Error('Enter formats such as JPG, .png, image/webp, or image/*.');
   });
   function number(key, scale, integer) {
@@ -73,13 +81,17 @@ export function validate(file, requirements) {
   const { minBytes, maxBytes, width, height, minWidth, maxWidth, minHeight, maxHeight, ratio } = requirements;
   const groups = formatGroups(requirements);
   const extension = /\.[^.]+$/.exec(file.name.toLowerCase())?.[0] || '';
-  const mime = (file.type || '').toLowerCase();
+  const mime = normalizeMime(file.type);
   const knownMime = mime && mime !== 'application/octet-stream';
   const knownExtensions = mimeExtensions[mime];
   const inferredMime = Object.keys(mimeExtensions).find((key) => mimeExtensions[key].includes(extension));
   const result = (label, state, detail) => ({ label, state, detail });
   let format = result('Format', 'Unknown', 'No format requirement specified.');
-  if (groups.length) {
+  if (file.size === 0) {
+    format = result('Format', 'Failed', 'The selected file is empty.');
+  } else if (knownExtensions && extension && !knownExtensions.includes(extension) && inferredMime) {
+    format = result('Format', 'Failed', 'The actual file type and filename extension disagree.');
+  } else if (groups.length) {
     const missing = groups.filter((formats) => !formats.some((token) =>
       token.startsWith('.') ? token === extension : mimeMatches(token, mime)
     ));
