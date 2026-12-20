@@ -1,4 +1,4 @@
-# Refyn-Studio 1.2.0
+# Refyn-Studio 1.3.0
 
 Refyn-Studio is a Chrome extension that detects upload fields and common file requirements on websites. It allows users to validate website selections, choose files locally, and prepare images by resizing, compressing, and converting them to JPEG, PNG, or WebP formats. All image inspection and processing occur locally within the browser.
 
@@ -8,16 +8,18 @@ Websites often have specific file requirements that are difficult to verify befo
 
 ## Features
 
-- Detection of standard file upload fields.
+- Detection of standard file upload fields in top-level documents and iframes.
 - Parsing of file requirements based on HTML attributes and nearby text.
 - Local image processing: resizing, compression, and format conversion.
 - Validation of images against detected requirements.
-- Direct replacement of files in website upload fields.
+- Direct replacement of files in website upload fields with safe verification.
 - Side panel interface for managing selections and processing.
 - Constraint solver for file size, format, dimension, and aspect-ratio requirements.
 - Conflict detection for contradictory requirements.
 - Upload preflight checks for final file validation.
-- Redesigned inline indicator for field interaction.
+- Upload Doctor for explaining validation failures.
+- Requirement Lens for surfacing source evidence and unconfirmed guidance.
+- Smart Resizing using proportional fit with padding options.
 
 ## Technology Stack
 
@@ -28,7 +30,7 @@ Websites often have specific file requirements that are difficult to verify befo
 
 ## Architecture Overview
 
-Refyn-Studio uses a Manifest V3 architecture. The popup and side panel are built with React. A background service worker manages extension state, while content scripts handle field detection and file injection within the DOM. Browser storage is used to persist user preferences.
+Refyn-Studio uses a Manifest V3 architecture. The popup and side panel are built with React. A background service worker manages extension state, while content scripts handle field detection and file injection within the DOM. Browser storage is used to persist user preferences and session data.
 
 ## Installation and Build
 
@@ -60,7 +62,7 @@ Refyn-Studio uses a Manifest V3 architecture. The popup and side panel are built
 ## Known Limitations
 
 - Functional testing is not claimed.
-- Detection is limited to standard file inputs in the top-level DOM.
+- Detection is limited to standard file inputs.
 - Requirement parsing relies on English-language heuristics.
 - Image processing is subject to browser-based canvas and memory constraints.
 - Some websites may ignore synthetic input and change events or clear the file.
@@ -70,4 +72,4 @@ Refyn-Studio uses a Manifest V3 architecture. The popup and side panel are built
 
 ## Current Version
 
-1.2.0
+1.3.0
