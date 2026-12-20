@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react';
 import { Download, SlidersHorizontal } from 'lucide-react';
 import { useImagePreferences } from '../hooks/useImagePreferences.js';
 import { processImage, outputFormats } from '../services/images.js';
-import { formatSize } from '../services/validation.js';
+import { blockingChecks, formatSize } from '../services/validation.js';
+import { defaultResize, ResizeOptions } from './ResizeOptions.jsx';
 import { fileSummary, Validation } from './Validation.jsx';
 
 function ImageResult({ result, original, requirements }) {
   const [preview, setPreview] = useState(null);
+  const meetsRequirements = result.reached && !blockingChecks(result, requirements).length;
   useEffect(() => {
     const url = URL.createObjectURL(result.blob);
     setPreview({ blob: result.blob, url });
@@ -23,8 +25,8 @@ function ImageResult({ result, original, requirements }) {
         <div><dt className="inline font-medium">Original</dt> <dd className="inline text-slate-600">{fileSummary(original)}</dd></div>
         <div><dt className="inline font-medium">Output</dt> <dd className="inline text-slate-600">{fileSummary(result)}</dd></div>
       </dl>
-      <p className={result.reached ? 'muted' : 'feedback'} role="status">
-        {result.reached ? 'Image ready to download.' : 'This format and resolution could not reach the requested file size with the available encoding settings.'}
+      <p className={meetsRequirements ? 'muted' : 'feedback'} role="status">
+        {meetsRequirements ? 'Image ready to download.' : 'The image is available for download. Some requirements are still unmet.'}
       </p>
       <Validation file={result} requirements={requirements} />
       {preview?.blob === result.blob && (
@@ -44,15 +46,16 @@ export function ImageTools({ file, metadata, requirements }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
-  const [confirmedStretch, setConfirmedStretch] = useState(false);
+  const [resize, setResize] = useState(defaultResize);
+  const mismatch = Boolean(width && height && Number(width) * metadata.height !== Number(height) * metadata.width);
   const { minBytes, maxBytes } = requirements;
   const hasLimits = minBytes !== null || maxBytes !== null;
 
   function edit(setter, value) {
     setter(value);
+    if (setter === setWidth || setter === setHeight) setResize(defaultResize);
     setError('');
     setResult(null);
-    setConfirmedStretch(false);
   }
   async function prepare(event) {
     event.preventDefault();
@@ -62,7 +65,7 @@ export function ImageTools({ file, metadata, requirements }) {
     setBusy(true);
     try {
       const limits = compress ? { minBytes, maxBytes } : { minBytes: null, maxBytes: null };
-      setResult(await processImage(file, metadata, { ...preferences, width, height, limits }));
+      setResult(await processImage(file, metadata, { ...preferences, ...resize, width, height, limits, forbidPadding: requirements.forbidPadding }));
     } catch (cause) {
       setError(cause.message || 'The image could not be processed.');
     } finally {
@@ -93,15 +96,7 @@ export function ImageTools({ file, metadata, requirements }) {
                   <input className="field" type="number" min="1" max="8192" value={height} placeholder={String(metadata.height)} onChange={(event) => edit(setHeight, event.target.value)} />
                 </label>
               </div>
-              <label className="flex items-center gap-2 text-xs">
-                <input className="accent-teal-800" type="checkbox" checked={preferences.preserve} onChange={(event) => edit((value) => updatePreference('preserve', value), event.target.checked)} /> Preserve aspect ratio
-              </label>
-              {preferences.preserve && <p className="muted">Enter one edge to scale proportionally or both to fit within a box.</p>}
-              {!preferences.preserve && (width || height) && (
-                <label className="flex items-start gap-2 text-xs">
-                  <input className="mt-0.5 accent-teal-800" type="checkbox" required checked={confirmedStretch} onChange={(event) => setConfirmedStretch(event.target.checked)} /> Allow stretching to the specified dimensions
-                </label>
-              )}
+              {mismatch && <ResizeOptions value={resize} onChange={(value) => edit(setResize, value)} forbidPadding={requirements.forbidPadding} />}
               {hasLimits ? (
                 <div className="space-y-1">
                   <label className="flex items-center gap-2 text-xs">
