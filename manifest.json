@@ -1,14 +1,14 @@
 {
   "manifest_version": 3,
   "name": "Refyn Studio",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Check upload requirements and prepare images locally.",
   "minimum_chrome_version": "116",
-  "permissions": ["sidePanel", "storage"],
+  "permissions": ["sidePanel", "storage", "webNavigation"],
   "action": { "default_popup": "popup.html", "default_title": "Refyn Studio" },
   "side_panel": { "default_path": "sidepanel.html" },
   "background": { "service_worker": "background.js", "type": "module" },
   "content_scripts": [
-    { "matches": ["http://*/*", "https://*/*"], "js": ["content.js"], "run_at": "document_idle" }
+    { "matches": ["http://*/*", "https://*/*"], "js": ["content.js"], "run_at": "document_idle", "all_frames": true }
   ]
 }
