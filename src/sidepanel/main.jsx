@@ -8,6 +8,7 @@ import { emptyRequirements } from '../services/validation.js';
 import { inspectFile } from '../services/images.js';
 import { Requirements } from './Requirements.jsx';
 import { ImageTools } from './ImageTools.jsx';
+import { UploadDoctor } from './UploadDoctor.jsx';
 import { FixApply } from './FixApply.jsx';
 import { PanelHeader } from './PanelHeader.jsx';
 import { fileSummary, Validation } from './Validation.jsx';
@@ -36,6 +37,7 @@ function SidePanel() {
   const website = useWebsite();
   const [overrides, setOverrides] = useState(null);
   const [local, setLocal] = useState({ file: null, revision: 0 });
+  const [interrupted, setInterrupted] = useState('');
   const metadata = useLocalFile(local.file);
   const documentKey = website.tabId + '/' + (website.documentId || '');
   const field = website.fields.find(({ id }) => id === website.preferredId);
@@ -53,6 +55,7 @@ function SidePanel() {
     label: displayLabel(field, website.fields.indexOf(field)),
     tabId: website.tabId,
     windowId: website.windowId,
+    frameId: website.frameId,
     documentId: website.documentId,
     focusRevision: website.focusRevision,
     detected
@@ -88,6 +91,16 @@ function SidePanel() {
             </button>
           </div>
           <div className="muted"><WebsiteStatus website={website} /></div>
+          {website.frames?.length > 1 && (
+            <label className="block space-y-1">
+              <span className="text-xs font-medium">Upload frame</span>
+              <select className="field" value={website.frameId} onChange={(event) => website.selectFrame(Number(event.target.value))}>
+                {website.frames.map(({ frameId, host }) => <option key={frameId} value={frameId}>
+                  {frameId === 0 ? 'Main page' : host + ' · frame ' + frameId}
+                </option>)}
+              </select>
+            </label>
+          )}
           {website.fields.length > 0 && (
             <label className="block space-y-1">
               <span className="text-xs font-medium">Upload field</span>
@@ -101,7 +114,7 @@ function SidePanel() {
           {website.preferredId && !field &&
             <p className="feedback" role="alert">The selected upload field is unavailable. Choose an available field.</p>}
         </section>
-        <Requirements key={fieldKey} detected={detected} manual={manual}
+        <Requirements key={fieldKey} detected={detected} manual={manual} evidence={field?.evidence}
           setManual={setManual} />
         <section className="card">
           <h2 className="font-semibold">File validation</h2>
@@ -127,11 +140,13 @@ function SidePanel() {
             </>
           )}
         </section>
+        {interrupted && <p className="feedback" role="status">{interrupted}</p>}
+        {target && validationFile && <UploadDoctor file={validationFile} requirements={validationRequirements} />}
         {target && (
           <FixApply key={JSON.stringify([fieldKey, website.focusRevision, local.revision, requirements, detected])}
-            target={target} file={local.file} fromWebsite={!local.file}
+            target={target} image={validationFile} file={local.file} fromWebsite={!local.file}
             manual={manual} ready={Boolean(validationFile?.width) && !website.selecting}
-            isSelecting={website.isSelecting} getSelectionIntent={website.getSelectionIntent} />
+            setInterrupted={setInterrupted} isSelecting={website.isSelecting} getSelectionIntent={website.getSelectionIntent} />
         )}
         {!local.file && websiteFile.file?.width && (
           <p className="muted px-1">Choose the image locally to use the manual image tools.</p>

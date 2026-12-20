@@ -28,11 +28,11 @@ const numericFields = [
   ['maxHeight', 'Maximum height (px)', 1]
 ];
 
-export function Requirements({ detected, manual, setManual }) {
-  const shown = manual || detected;
+export function Requirements({ detected, manual, setManual, evidence }) {
+  const shown = detected;
   const [draft, setDraft] = useState(null);
   const [error, setError] = useState('');
-  const values = draft || toDraft(shown);
+  const values = draft || toDraft(manual || detected);
   const conflict = requirementConflict(shown);
   const constraints = [
     ['Formats', formatGroups(shown).map((group) => group.join(' or ')).join(' and ')],
@@ -81,7 +81,11 @@ export function Requirements({ detected, manual, setManual }) {
   }
   return (
     <section className="card">
-      <h2 className="font-semibold">{manual ? 'Manual requirements' : 'Detected requirements'}</h2>
+      <h2 className="font-semibold">Requirement Lens</h2>
+      <h3 className="text-xs font-semibold">Detected requirements</h3>
+      {evidence?.sources?.length > 0 && <p className="muted">Detected from {evidence.sources.join(' and ')}.</p>}
+      {evidence?.nearbyHint && <p className="muted">Unconfirmed nearby text. {evidence.nearbyHint}</p>}
+      {manual && <p className="muted">Website constraints also apply in Fix &amp; Apply.</p>}
       {constraints.length ? (
         <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 text-xs">
           {constraints.map(([label, value]) => (
@@ -90,9 +94,24 @@ export function Requirements({ detected, manual, setManual }) {
             </div>
           ))}
         </dl>
-      ) : <p className="muted">{manual ? 'No manual constraints are set.' : 'No requirements were detected for this field.'}</p>}
-      {conflict && !manual && <p className="feedback" role="alert">Conflicting requirements. {conflict}</p>}
-      {manual && <p className="muted">Fix &amp; Apply checks both website and manual requirements.</p>}
+      ) : <p className="muted">No requirements were confirmed for this field. The site may have other rules.</p>}
+      {shown.forbidPadding && <p className="muted">The linked field instructions prohibit padding.</p>}
+      {constraints.length > 0 && constraints.length < 7 && <p className="muted">Unlisted requirements could not be confirmed.</p>}
+      {conflict && <p className="feedback" role="alert">Conflicting requirements. {conflict}</p>}
+      {manual && (
+        <div className="rounded-md bg-slate-50 p-2 text-xs">
+          <h3 className="font-semibold">Manual requirements</h3>
+          <ul className="space-y-1">
+            {manual.formats.length > 0 && <li>Formats {manual.formats.join(', ')}</li>}
+            {manual.minBytes != null && <li>Minimum file size {formatSize(manual.minBytes)}</li>}
+            {manual.maxBytes != null && <li>Maximum file size {formatSize(manual.maxBytes)}</li>}
+            {['width', 'height', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight'].filter((key) => manual[key] != null).map((key) => (
+              <li key={key}>{numericFields.find(([name]) => name === key)[1]} {manual[key]}</li>
+            ))}
+            {manual.ratio && <li>Aspect ratio {manual.ratio.join(':')}</li>}
+          </ul>
+        </div>
+      )}
       <details className="border-t border-slate-100 pt-3">
         <summary className="cursor-pointer font-medium text-teal-800">Edit requirements</summary>
         <form onSubmit={apply} className="mt-3 space-y-3">
