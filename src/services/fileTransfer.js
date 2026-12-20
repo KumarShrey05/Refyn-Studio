@@ -11,7 +11,7 @@ export async function packFile(file) {
   for (let offset = 0; offset < bytes.length; offset += 24_576) {
     chunks.push(btoa(String.fromCharCode(...bytes.subarray(offset, offset + 24_576))));
   }
-  return { name: file.name, type: file.type, data: chunks.join('') };
+  return { name: file.name, type: file.type, lastModified: file.lastModified, data: chunks.join('') };
 }
 
 export function unpackFile(payload) {
@@ -26,5 +26,8 @@ export function unpackFile(payload) {
   }
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-  return new File([bytes], payload.name, { type: payload.type });
+  return new File([bytes], payload.name, {
+    type: payload.type,
+    lastModified: Number.isSafeInteger(payload.lastModified) ? payload.lastModified : undefined
+  });
 }
