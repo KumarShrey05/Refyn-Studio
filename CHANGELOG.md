@@ -3,6 +3,33 @@
 All notable changes to this project are documented in this file.
 The format follows Keep a Changelog and the project uses semantic versioning.
 
+## [1.3.0] - 2026-12-19
+
+### Added
+
+- Added webNavigation permission for improved frame support.
+- Implemented frame-specific session storage to track document context.
+- Added automated test suite via 'npm test'.
+- Added visibility check to prevent file application on hidden tabs.
+
+### Improved
+
+- Enhanced file replacement logic with validation of the target field and document state.
+- Improved reliability of file application by verifying the site's acceptance of the replacement.
+- Refined instruction parsing in content scripts to exclude empty values.
+- Updated background service to handle frame-specific side panel interactions.
+
+### Changed
+
+- Updated manifest to version 1.3.0.
+- Modified content scripts to run in all frames.
+- Updated background script to manage frame-specific storage and cleanup on tab removal.
+
+### Known limitations
+
+- Browser or website security restrictions may prevent direct file replacement; manual download and selection may be required.
+- The extension cannot verify file acceptance if a website moves the file to a different node after the initial change event.
+
 ## [1.2.0] - 2026-12-18
 
 ### Added
