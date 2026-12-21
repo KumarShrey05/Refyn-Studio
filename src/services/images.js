@@ -1,3 +1,5 @@
+import { imageType } from './preflight.js';
+import { normalizeMime } from './validation.js';
 import { imageLimits } from './constraints.js';
 
 export const outputFormats = {
@@ -15,6 +17,7 @@ function assertDimensions(width, height) {
 
 export async function inspectFile(file) {
   const metadata = { name: file.name, size: file.size, type: file.type };
+  if (!file.size) return { ...metadata, issue: 'The selected file is empty.' };
   if (file.size > maxBytes) return { ...metadata, issue: 'Image inspection is limited to 32 MiB.' };
   if (!file.type.startsWith('image/') && !/\.(jpe?g|jfif|png|webp|gif|bmp|avif|ico|svg)$/i.test(file.name)) {
     return metadata;
@@ -27,7 +30,33 @@ export async function inspectFile(file) {
       image.onerror = reject;
       image.src = url;
     });
-    return { ...metadata, width: image.naturalWidth, height: image.naturalHeight };
+    const actualType = await imageType(file);
+    const width = image.naturalWidth;
+    const height = image.naturalHeight;
+    let transparent = false;
+    if ((actualType || normalizeMime(file.type)) !== 'image/jpeg' && width * height <= maxPixels && width <= maxEdge && height <= maxEdge) {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      const strip = 32;
+      canvas.height = strip;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      if (context) {
+        // Scan strips without allocating a second full-size image buffer.
+        for (let y = 0; y < height && !transparent; y += strip) {
+          const rows = Math.min(strip, height - y);
+          context.clearRect(0, 0, width, rows);
+          context.drawImage(image, 0, y, width, rows, 0, 0, width, rows);
+          const alpha = context.getImageData(0, 0, width, rows).data;
+          for (let x = 3; x < alpha.length; x += 4) {
+            if (alpha[x] < 255) { transparent = true; break; }
+          }
+        }
+      }
+      canvas.width = 0;
+    }
+    return { ...metadata, type: actualType || metadata.type, width, height, transparent,
+      issue: actualType && file.type && normalizeMime(file.type) !== actualType
+        ? 'The actual image format differs from the reported type.' : undefined };
   } catch {
     return { ...metadata, issue: 'Chrome could not read this image.' };
   } finally {
@@ -115,8 +144,13 @@ export async function processImage(file, original, { type, width, height, method
       bitmap.close();
     }
     const { blob, quality, reached } = await encode(canvas, type, limits, checkCurrent);
-    const name = (file.name.replace(/\.[^.]+$/, '') || 'image') + '-refyn-studio.' + outputFormats[type];
-    return { ...dimensions, name, type, size: blob.size, blob, quality, reached };
+    const originalExtension = /\.[^.]+$/.exec(file.name)?.[0] || '';
+    const compatible = type === 'image/jpeg' ? /^\.(?:jpe?g|jfif|jpe)$/i.test(originalExtension)
+      : originalExtension.toLowerCase() === '.' + outputFormats[type];
+    const name = compatible ? file.name : (file.name.replace(/(?<=.)\.[^.]+$/, '') || 'image') + '.' + outputFormats[type];
+    const padded = method !== 'stretch' && original.width * dimensions.height !== original.height * dimensions.width;
+    return { ...dimensions, name, type, size: blob.size, blob, quality, reached,
+      flattened: type === 'image/jpeg' && Boolean(original.transparent || padded && background === 'transparent') };
   } finally {
     canvas.width = 0;
     canvas.height = 0;

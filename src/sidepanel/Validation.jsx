@@ -1,9 +1,9 @@
-import { CircleCheck, CircleHelp, CircleX } from 'lucide-react';
+import { CircleCheck, CircleHelp, Wrench } from 'lucide-react';
 import { formatSize, validate } from '../services/validation.js';
 
 const statuses = {
   Passed: { Icon: CircleCheck, color: 'text-emerald-800' },
-  Failed: { Icon: CircleX, color: 'text-red-800' },
+  Failed: { Icon: Wrench, color: 'text-amber-800' },
   Unknown: { Icon: CircleHelp, color: 'text-slate-600' }
 };
 
@@ -21,7 +21,10 @@ export function Validation({ file, requirements }) {
           <li className="flex items-start gap-2" key={label}>
             <Icon className={color + ' mt-0.5 shrink-0'} size={15} aria-hidden="true" />
             <div>
-              <p className="text-xs font-medium">{label} <span className={color}>· {state}</span></p>
+              <p className="text-xs font-medium">{state === 'Failed' ? {
+                Format: 'Review file format', Dimensions: 'Resize required',
+                'Aspect ratio': 'Resize required', 'File size': 'Adjust file size'
+              }[label] : label} <span className={color}>· {state === 'Failed' ? 'Needs attention' : state}</span></p>
               <p className="muted">{detail}</p>
             </div>
           </li>
