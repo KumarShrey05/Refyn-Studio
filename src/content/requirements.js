@@ -1,3 +1,4 @@
+import { normalizeMime } from '../services/validation.js';
 import { parseRatio } from '../services/constraints.js';
 
 const quantity = '(\\d+(?:\\.\\d+)?)';
@@ -22,7 +23,7 @@ export function parseRequirements(accept, instructions) {
   let text = instructions.replace(/\s+/g, ' ');
   const groups = [];
   function addFormats(tokens) {
-    const group = [...new Set(tokens)];
+    const group = [...new Set(tokens.map(normalizeMime))];
     if (group.length && !groups.some((prior) => prior.length === group.length && group.every((token) => prior.includes(token)))) {
       groups.push(group);
     }
@@ -31,12 +32,21 @@ export function parseRequirements(accept, instructions) {
     .filter((token) => /^(?:\.[\w+-]+|[\w.+-]+\/(?:[\w.+-]+|\*))$/.test(token)));
   const formatClauses = new RegExp(
     '\\b(?:allowed\\s+(?:file\\s+)?(?:formats?|types?|extensions?)|(?:supported|accepted)\\s+(?:formats?|types?|extensions?)|(?:file\\s+)?formats?|file\\s+types?)\\s*[:=]\\s*(' + formatList +
-    ')|\\bonly\\s+(?:upload\\s+)?(' + formatList + ')|\\b(' + formatList + ')\\s+(?:files?\\s+)?(?:only|allowed|accepted)\\b', 'gi');
+    ')|\\b(?:must be|accepts?)\\s+(' + formatList + ')|\\bonly\\s+(?:upload\\s+)?(' + formatList + ')|\\b(' + formatList + ')\\s+(?:files?\\s+)?(?:only|allowed|accepted)\\b', 'gi');
   for (const clause of text.matchAll(formatClauses)) {
-    const tokens = (clause[1] || clause[2] || clause[3]).match(new RegExp(formatToken, 'gi')) || [];
+    const tokens = (clause[1] || clause[2] || clause[3] || clause[4]).match(new RegExp(formatToken, 'gi')) || [];
     addFormats(tokens.flatMap((token) => {
       const format = token.replace(/^\./, '').toLowerCase();
-      return /^jpe?g$/.test(format) ? ['.jpg', '.jpeg'] : ['.' + format];
+      return /^jpe?g$/.test(format) && !token.startsWith('.') ? ['image/jpeg'] : ['.' + format];
+    }));
+  }
+
+  for (const fragment of instructions.split(/[•;\n]/)) {
+    const alternatives = new RegExp('^\\s*(' + formatList + ')(?=\\s*(?:[,.;]|$))', 'i').exec(fragment);
+    if (!alternatives || !/\bor\b|\//i.test(alternatives[1])) continue;
+    addFormats((alternatives[1].match(new RegExp(formatToken, 'gi')) || []).map((token) => {
+      const value = token.toLowerCase();
+      return /^jpe?g$/.test(value) ? 'image/jpeg' : value.startsWith('.') ? value : '.' + value;
     }));
   }
 
@@ -62,9 +72,15 @@ export function parseRequirements(accept, instructions) {
     limit('maxBytes', bytes(end, endUnit));
     return ' ';
   });
+  const exactSize = new RegExp('\\b(?:exact(?:ly)?\\s+(?:file\\s+size\\s*[:=]?\\s*)?|file\\s+size\\s+must be\\s+exactly\\s+)' + amount + '\\b', 'gi');
+  for (const match of text.matchAll(exactSize)) {
+    const value = bytes(match[1], match[2]);
+    limit('minBytes', value);
+    limit('maxBytes', value);
+  }
   const sizeLabels = [
     ['minBytes', 'min(?:imum)?(?:\\s+(?:allowed\\s+)?(?:file\\s+)?size)?|at least|no smaller than', 'min(?:imum)?'],
-    ['maxBytes', 'max(?:imum)?(?:\\s+(?:allowed\\s+)?(?:file\\s+)?size)?|up to|at most|no larger than|(?:file\\s+)?size\\s+limit', 'max(?:imum)?|limit']
+    ['maxBytes', 'max(?:imum)?(?:\\s+(?:allowed\\s+)?(?:file\\s+)?size)?|up to|at most|no larger than|(?:should|must) not exceed|(?:file\\s+)?size\\s+limit', 'max(?:imum)?|limit']
   ];
   for (const [key, prefix, suffix] of sizeLabels) {
     const pattern = new RegExp('\\b(?:' + prefix + ')\\b' + separator + amount + '\\b|\\b' + amount +
@@ -115,11 +131,16 @@ export function parseRequirements(accept, instructions) {
   }
   const axes = new RegExp('\\b(width|height)\\b' + separator + '(\\d{1,6})\\s*' + pixels + '\\b', 'gi');
   for (const match of text.matchAll(axes)) exact(match[1].toLowerCase(), Number(match[2]));
+  if (/\b(?:square (?:image|photo|aspect ratio)|(?:image|photo) must be square)\b/i.test(text)) exact('ratio', [1, 1]);
   const ratios = /\baspect\s+ratio\s*(?:must be|is|of)?\s*[:=]?\s*(\d{1,6}\s*[:/]\s*\d{1,6})\b/gi;
   for (const match of text.matchAll(ratios)) {
     const ratio = parseRatio(match[1]);
     if (ratio) exact('ratio', ratio);
     else requirements.issues.push('The aspect ratio must use positive values.');
+  }
+  for (const match of text.matchAll(/\b(\d{1,6}\s*[:/]\s*\d{1,6})\s+aspect\s+ratio\b/gi)) {
+    const ratio = parseRatio(match[1]);
+    if (ratio) exact('ratio', ratio);
   }
   return requirements;
 }
