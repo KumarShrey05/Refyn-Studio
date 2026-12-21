@@ -8,7 +8,8 @@ import { emptyRequirements } from '../services/validation.js';
 import { inspectFile } from '../services/images.js';
 import { Requirements } from './Requirements.jsx';
 import { ImageTools } from './ImageTools.jsx';
-import { UploadDoctor } from './UploadDoctor.jsx';
+import { useFieldEditor } from '../hooks/useFieldEditor.js';
+import { diagnoseFile } from './UploadDoctor.jsx';
 import { FixApply } from './FixApply.jsx';
 import { PanelHeader } from './PanelHeader.jsx';
 import { fileSummary, Validation } from './Validation.jsx';
@@ -35,19 +36,19 @@ function useLocalFile(file) {
 
 function SidePanel() {
   const website = useWebsite();
-  const [overrides, setOverrides] = useState(null);
-  const [local, setLocal] = useState({ file: null, revision: 0 });
   const [interrupted, setInterrupted] = useState('');
-  const metadata = useLocalFile(local.file);
   const documentKey = website.tabId + '/' + (website.documentId || '');
   const field = website.fields.find(({ id }) => id === website.preferredId);
-  const fieldKey = documentKey + '/' + (field?.id || '');
+  const fieldKey = documentKey + '/' + (field?.id || '') + '/' + (field?.instance || '');
+  const local = useFieldEditor(website, field);
+  const metadata = useLocalFile(local.file);
   const detected = field?.requirements || emptyRequirements;
-  const manual = overrides?.documentKey === documentKey ? overrides.byField.get(field?.id) : null;
+  const manual = local.manual;
   const requirements = manual || detected;
   const validationRequirements = combineRequirements(detected, manual);
   const websiteFile = useWebsiteFile(website, field?.id, !local.file);
   const validationFile = local.file ? metadata : websiteFile.file;
+  const diagnosis = validationFile && diagnoseFile(validationFile, validationRequirements);
   const displayLabel = (entry, index) => website.fields.filter(({ label }) => label === entry.label).length > 1
     ? entry.label + ' (field ' + (index + 1) + ')' : entry.label;
   const target = field && {
@@ -58,24 +59,13 @@ function SidePanel() {
     frameId: website.frameId,
     documentId: website.documentId,
     focusRevision: website.focusRevision,
-    detected
+    detected,
+    websiteSelection: field.websiteSelection
   };
 
-  function setManual(requirements) {
-    setOverrides((current) => {
-      const byField = new Map(current?.documentKey === documentKey ? current.byField : undefined);
-      if (requirements) byField.set(field?.id, requirements);
-      else byField.delete(field?.id);
-      return { documentKey, byField };
-    });
-  }
-
-  function select(file) {
-    setLocal((prior) => ({ file, revision: prior.revision + 1 }));
-  }
   function changeFile(event) {
     const file = event.target.files[0];
-    if (file) select(file);
+    if (file) local.select(file);
     event.target.value = '';
   }
 
@@ -115,14 +105,15 @@ function SidePanel() {
             <p className="feedback" role="alert">The selected upload field is unavailable. Choose an available field.</p>}
         </section>
         <Requirements key={fieldKey} detected={detected} manual={manual} evidence={field?.evidence}
-          setManual={setManual} />
+          setManual={(manual) => local.update({ manual })} />
         <section className="card">
-          <h2 className="font-semibold">File validation</h2>
+          <h2 className="font-semibold">File Status</h2>
           <label className="secondary relative w-full cursor-pointer focus-within:ring-2 focus-within:ring-teal-700">
             <Upload size={16} aria-hidden="true" /> Choose local file
-            <input type="file" className="sr-only" aria-label="Choose local file" onChange={changeFile} />
+            <input type="file" className="sr-only" aria-label="Choose local file" disabled={!field || local.loading || website.selecting} onChange={changeFile} />
           </label>
-          {local.file && <button className="link-button text-xs" onClick={() => select(null)}>Clear local file</button>}
+          {local.file && <button className="secondary self-start px-2 py-1 text-xs" type="button" onClick={() => local.select(null)}>Clear Selection</button>}
+          {local.error && <p className="feedback" role="alert">{local.error}</p>}
           {(local.file && !metadata || websiteFile.loading) && <p className="muted" role="status">Inspecting selected file…</p>}
           {websiteFile.error && <p className="feedback" role="alert">The website file could not be read. Refresh or choose it locally.</p>}
           {!local.file && !websiteFile.loading && !websiteFile.error && !websiteFile.file &&
@@ -134,25 +125,26 @@ function SidePanel() {
                 <p className="muted">{fileSummary(validationFile)} · {local.file ? 'Local file' : 'Website selection'}</p>
               </div>
               {websiteFile.count > 1 && <p className="muted">Showing the first of {websiteFile.count} selected files.</p>}
-              {validationFile.issue && <p className="feedback" role="status">{validationFile.issue}</p>}
+              {diagnosis?.problem && <p className="feedback" role="status">{diagnosis.problem}</p>}
               <Validation file={validationFile} requirements={validationRequirements} />
               <p className="muted">The website may apply additional checks.</p>
             </>
           )}
         </section>
         {interrupted && <p className="feedback" role="status">{interrupted}</p>}
-        {target && validationFile && <UploadDoctor file={validationFile} requirements={validationRequirements} />}
         {target && (
           <FixApply key={JSON.stringify([fieldKey, website.focusRevision, local.revision, requirements, detected])}
             target={target} image={validationFile} file={local.file} fromWebsite={!local.file}
-            manual={manual} ready={Boolean(validationFile?.width) && !website.selecting}
+            manual={manual} ready={Boolean(validationFile?.width) && !website.selecting && !local.loading}
+            resize={local.resize} sourceRevision={local.revision} saveSettings={local.saveSettings}
             setInterrupted={setInterrupted} isSelecting={website.isSelecting} getSelectionIntent={website.getSelectionIntent} />
         )}
         {!local.file && websiteFile.file?.width && (
           <p className="muted px-1">Choose the image locally to use the manual image tools.</p>
         )}
         {local.file && metadata?.width > 0 && (
-          <ImageTools key={local.revision} file={local.file} metadata={metadata} requirements={requirements} />
+          <ImageTools key={fieldKey + '/' + local.revision} file={local.file} metadata={metadata}
+            requirements={validationRequirements} settings={local.editorSettings} saveSettings={local.saveSettings} />
         )}
       </main>
     </>
