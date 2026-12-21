@@ -62,9 +62,17 @@ function pickAnchor(input, explicitControls, selector) {
         parent.querySelectorAll(selector).length !== 1 || parent.childElementCount > 12) break;
     const candidates = [...new Set(Array.from(parent.querySelectorAll(controls), safeAnchor).filter(Boolean))];
     if (candidates.length === 1) return candidates[0];
+    const pickers = candidates.filter((control) => {
+      if (control.matches('[data-pick], [data-file-picker], [data-upload-trigger]')) return true;
+      const text = control.getAttribute('aria-label') || control.textContent || '';
+      return /\b(?:choose|select|browse|pick|add|upload)\s+(?:a\s+)?(?:files?|images?|photos?|attachments?|documents?)\b/i.test(text) &&
+        !/\b(?:clear|remove|reset|cancel)\b/i.test(text);
+    });
+    if (pickers.length === 1) return pickers[0];
     if (candidates.length > 1) break;
   }
-  return null;
+  const dropZone = input.closest('[data-dropzone], [data-drop-target], [ondrop], .dropzone, .drop-zone');
+  return dropZone && dropZone.querySelectorAll(selector).length === 1 ? safeAnchor(dropZone) : null;
 }
 
 const hosts = new WeakSet();
