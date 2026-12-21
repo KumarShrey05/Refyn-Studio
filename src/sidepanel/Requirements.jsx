@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { parseRatio, requirementConflict } from '../services/constraints.js';
 import { formatGroups, formatSize, parseManual } from '../services/validation.js';
 
@@ -33,6 +34,19 @@ export function Requirements({ detected, manual, setManual, evidence }) {
   const [draft, setDraft] = useState(null);
   const [error, setError] = useState('');
   const values = draft || toDraft(manual || detected);
+  const [applied, setApplied] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const timer = useRef(null);
+  const generation = useRef(0);
+  useEffect(() => () => {
+    generation.current++;
+    clearTimeout(timer.current);
+  }, []);
+  function clearConfirmation() {
+    generation.current++;
+    clearTimeout(timer.current);
+    setApplied(false);
+  }
   const conflict = requirementConflict(shown);
   const constraints = [
     ['Formats', formatGroups(shown).map((group) => group.join(' or ')).join(' and ')],
@@ -48,12 +62,17 @@ export function Requirements({ detected, manual, setManual, evidence }) {
   ].filter(([, value]) => value);
 
   function update(key, value) {
+    clearConfirmation();
     setDraft({ ...values, [key]: value });
     setError('');
   }
 
-  function apply(event) {
+  async function apply(event) {
     event.preventDefault();
+    if (saving) return;
+    clearConfirmation();
+    const request = generation.current;
+    setSaving(true);
     try {
       const requirements = parseManual(values);
       for (const key of ['minWidth', 'maxWidth', 'minHeight', 'maxHeight']) {
@@ -67,21 +86,35 @@ export function Requirements({ detected, manual, setManual, evidence }) {
       if (values.ratio && !requirements.ratio) throw new Error('Enter a positive aspect ratio such as 3:2.');
       const conflict = requirementConflict(requirements);
       if (conflict) throw new Error(conflict);
-      setManual(requirements);
-      setDraft(null);
-      setError('');
+      await setManual(requirements);
+      if (request === generation.current) {
+        setDraft(null);
+        setError('');
+        setApplied(true);
+        timer.current = setTimeout(() => setApplied(false), 2600);
+      }
     } catch (cause) {
-      setError(cause.message);
+      if (request === generation.current) setError(cause.message);
+    } finally {
+      setSaving(false);
     }
   }
-  function reset() {
-    setManual(null);
+  async function reset() {
+    clearConfirmation();
+    try {
+      await setManual(null);
+    } catch (cause) {
+      setError(cause.message);
+      return;
+    }
     setDraft(null);
     setError('');
   }
   return (
-    <section className="card">
-      <h2 className="font-semibold">Requirement Lens</h2>
+    <details className="card group">
+      <summary className="flex cursor-pointer list-none items-center justify-between font-semibold">
+        Upload Criteria <ChevronDown size={16} className="group-open:rotate-180" aria-hidden="true" />
+      </summary>
       <h3 className="text-xs font-semibold">Detected requirements</h3>
       {evidence?.sources?.length > 0 && <p className="muted">Detected from {evidence.sources.join(' and ')}.</p>}
       {evidence?.nearbyHint && <p className="muted">Unconfirmed nearby text. {evidence.nearbyHint}</p>}
@@ -123,7 +156,7 @@ export function Requirements({ detected, manual, setManual, evidence }) {
             {numericFields.map(([key, label, step]) => (
               <label key={key} className="space-y-1">
                 <span className="text-xs font-medium">{label}</span>
-                <input className="field" type="number" step={step} value={values[key]} placeholder="Any" onChange={(event) => update(key, event.target.value)} />
+                <input className="field" type="text" inputMode={step === 'any' ? 'decimal' : 'numeric'} value={values[key]} placeholder="Any" onChange={(event) => update(key, event.target.value)} />
               </label>
             ))}
           </div>
@@ -132,12 +165,13 @@ export function Requirements({ detected, manual, setManual, evidence }) {
             <input className="field" value={values.ratio} placeholder="3:2" onChange={(event) => update('ratio', event.target.value)} />
           </label>
           <div className="flex flex-wrap items-center gap-3">
-            <button className="secondary" type="submit">Apply requirements</button>
+            <button className="secondary" type="submit" disabled={saving}>Apply Requirements</button>
+            {applied && <span className="text-xs text-teal-800" role="status">Changes applied</span>}
             {(manual || draft) && <button className="link-button text-xs" type="button" onClick={reset}>Use detected values</button>}
           </div>
           {error && <p className="feedback" role="alert">{error}</p>}
         </form>
       </details>
-    </section>
+    </details>
   );
 }
