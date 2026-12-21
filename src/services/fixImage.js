@@ -4,11 +4,14 @@ import { imageLimits, processingBounds, requirementConflict } from './constraint
 
 const alternatives = { 'image/jpeg': ['jpeg', 'jfif', 'jpe'] };
 
-function encoders(requirements) {
+function encoders(requirements, name = '') {
   return Object.entries(outputFormats).flatMap(([type, defaultExtension]) => {
-    const extension = [defaultExtension, ...(alternatives[type] || [])].find((ext) =>
+    const original = /\.([^.]+)$/.exec(name)?.[1];
+    const choices = [defaultExtension, ...(alternatives[type] || [])];
+    if (original && choices.includes(original.toLowerCase())) choices.unshift(original);
+    const extension = choices.find((ext) =>
       !formatGroups(requirements).length ||
-      validate({ name: 'image.' + ext, type, size: 0 }, requirements)[0].state === 'Passed'
+      validate({ name: 'image.' + ext, type, size: 1 }, requirements)[0].state === 'Passed'
     );
     return extension ? [{ type, extension }] : [];
   });
@@ -17,9 +20,16 @@ function encoders(requirements) {
 export function preparationIssue(requirements) {
   const conflict = requirementConflict(requirements);
   if (conflict) return { title: 'Conflicting requirements', detail: conflict };
-  if (!encoders(requirements).length) return {
+  const formats = encoders(requirements);
+  if (!formats.length) return {
     title: 'Unsupported processing', detail: 'Refyn Studio can produce JPEG, PNG and WebP. None matches all allowed formats.'
   };
+  // JPEG requires SOI, a SOF segment (at least one component), an
+  // SOS segment and EOI. PNG and WebP likewise require their headers/chunks.
+  const minimum = { 'image/jpeg': 12, 'image/png': 45, 'image/webp': 20 };
+  if (requirements.maxBytes != null && formats.every(({ type }) => requirements.maxBytes < minimum[type])) {
+    return { title: 'Impossible file size', detail: 'The maximum is smaller than the required structure of every permitted image format.' };
+  }
   if (!processingBounds(requirements) || requirements.minBytes > imageLimits.bytes) return {
     title: 'Unsupported processing', detail: 'Fix & Apply supports up to 8,192 pixels per edge, 24 megapixels and 32 MiB.'
   };
@@ -79,7 +89,7 @@ export async function fixImage(file, requirements, checkCurrent, { method = 'fit
     throw new Error('Unsupported processing. The source image exceeds 8,192 pixels per edge or 24 megapixels.');
   }
 
-  const formats = encoders(requirements).sort((a, b) => Number(b.type === file.type) - Number(a.type === file.type));
+  const formats = encoders(requirements, file.name).sort((a, b) => Number(b.type === file.type) - Number(a.type === file.type));
   const minBytes = requirements.minBytes ?? null;
   const maxBytes = Math.min(requirements.maxBytes ?? imageLimits.bytes, imageLimits.bytes);
   let best;
@@ -106,7 +116,7 @@ export async function fixImage(file, requirements, checkCurrent, { method = 'fit
     }
     checkCurrent();
     samples.set(key, { width, height, size: result.size });
-    result.name = result.name.replace(/\.[^.]+$/, '.' + extension);
+    result.name = result.name.replace(/(?<=.)\.[^.]+$/, '.' + extension);
     const score = fidelity(result, metadata);
     if (result.reached && !blockingChecks(result, requirements).length) {
       if (score > bestScore) {

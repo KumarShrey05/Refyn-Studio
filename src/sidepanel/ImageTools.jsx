@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Download, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, Download } from 'lucide-react';
 import { useImagePreferences } from '../hooks/useImagePreferences.js';
 import { processImage, outputFormats } from '../services/images.js';
 import { blockingChecks, formatSize } from '../services/validation.js';
@@ -38,22 +38,22 @@ function ImageResult({ result, original, requirements }) {
   );
 }
 
-export function ImageTools({ file, metadata, requirements }) {
-  const [preferences, updatePreference] = useImagePreferences();
-  const [width, setWidth] = useState('');
-  const [height, setHeight] = useState('');
-  const [compress, setCompress] = useState(true);
+export function ImageTools({ file, metadata, requirements, settings, saveSettings }) {
+  const [preferences] = useImagePreferences();
+  const [draft, setDraft] = useState(settings || {});
+  const { width = '', height = '', compress = true, type = preferences?.type, resize = defaultResize } = draft;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
-  const [resize, setResize] = useState(defaultResize);
   const mismatch = Boolean(width && height && Number(width) * metadata.height !== Number(height) * metadata.width);
   const { minBytes, maxBytes } = requirements;
   const hasLimits = minBytes !== null || maxBytes !== null;
 
-  function edit(setter, value) {
-    setter(value);
-    if (setter === setWidth || setter === setHeight) setResize(defaultResize);
+  function edit(key, value) {
+    const next = { ...draft, [key]: value };
+    if (key === 'width' || key === 'height') next.resize = defaultResize;
+    setDraft(next);
+    saveSettings({ editorSettings: next });
     setError('');
     setResult(null);
   }
@@ -65,7 +65,7 @@ export function ImageTools({ file, metadata, requirements }) {
     setBusy(true);
     try {
       const limits = compress ? { minBytes, maxBytes } : { minBytes: null, maxBytes: null };
-      setResult(await processImage(file, metadata, { ...preferences, ...resize, width, height, limits, forbidPadding: requirements.forbidPadding }));
+      setResult(await processImage(file, metadata, { type, ...resize, width, height, limits, forbidPadding: requirements.forbidPadding }));
     } catch (cause) {
       setError(cause.message || 'The image could not be processed.');
     } finally {
@@ -75,45 +75,48 @@ export function ImageTools({ file, metadata, requirements }) {
 
   return (
     <>
-      <section className="card">
-        <h2 className="flex items-center gap-2 font-semibold"><SlidersHorizontal size={16} aria-hidden="true" /> Prepare image</h2>
+      <details className="card group">
+        <summary className="flex cursor-pointer list-none items-center justify-between font-semibold">
+          Image Editor <ChevronDown size={16} className="group-open:rotate-180" aria-hidden="true" />
+        </summary>
         {preferences ? (
           <form onSubmit={prepare}>
             <fieldset disabled={busy} className="space-y-3">
               <label className="block space-y-1">
                 <span className="text-xs font-medium">Output format</span>
-                <select className="field" value={preferences.type} onChange={(event) => edit((value) => updatePreference('type', value), event.target.value)}>
+                <select className="field" value={type} onChange={(event) => edit('type', event.target.value)}>
                   {Object.keys(outputFormats).map((type) => <option key={type} value={type}>{type === 'image/webp' ? 'WebP' : type.split('/')[1].toUpperCase()}</option>)}
                 </select>
               </label>
               <div className="grid grid-cols-2 gap-2">
                 <label className="space-y-1">
                   <span className="text-xs font-medium">Width (px)</span>
-                  <input className="field" type="number" min="1" max="8192" value={width} placeholder={String(metadata.width)} onChange={(event) => edit(setWidth, event.target.value)} />
+                  <input className="field" type="text" inputMode="numeric" value={width} placeholder={String(metadata.width)} onChange={(event) => edit('width', event.target.value)} />
                 </label>
                 <label className="space-y-1">
                   <span className="text-xs font-medium">Height (px)</span>
-                  <input className="field" type="number" min="1" max="8192" value={height} placeholder={String(metadata.height)} onChange={(event) => edit(setHeight, event.target.value)} />
+                  <input className="field" type="text" inputMode="numeric" value={height} placeholder={String(metadata.height)} onChange={(event) => edit('height', event.target.value)} />
                 </label>
               </div>
-              {mismatch && <ResizeOptions value={resize} onChange={(value) => edit(setResize, value)} forbidPadding={requirements.forbidPadding} />}
+              {mismatch && <ResizeOptions value={resize} onChange={(value) => edit('resize', value)} outputType={type} forbidPadding={requirements.forbidPadding} />}
               {hasLimits ? (
                 <div className="space-y-1">
                   <label className="flex items-center gap-2 text-xs">
-                    <input className="accent-teal-800" type="checkbox" checked={compress} onChange={(event) => edit(setCompress, event.target.checked)} /> Target the file size requirements
+                    <input className="accent-teal-800" type="checkbox" checked={compress} onChange={(event) => edit('compress', event.target.checked)} /> Target the file size requirements
                   </label>
-                  {compress && <p className="muted">{minBytes !== null && maxBytes !== null ? formatSize(minBytes) + ' to ' + formatSize(maxBytes) : minBytes !== null ? 'At least ' + formatSize(minBytes) : 'At most ' + formatSize(maxBytes)}{preferences.type === 'image/png' ? ' · PNG uses lossless encoding.' : ''}</p>}
+                  {compress && <p className="muted">{minBytes !== null && maxBytes !== null ? formatSize(minBytes) + ' to ' + formatSize(maxBytes) : minBytes !== null ? 'At least ' + formatSize(minBytes) : 'At most ' + formatSize(maxBytes)}{type === 'image/png' ? ' · PNG uses lossless encoding.' : ''}</p>}
                 </div>
               ) : <p className="muted">Set a file size requirement to target a specific size.</p>}
-              {preferences.type === 'image/jpeg' && <p className="muted">JPEG fills transparent areas with white.</p>}
+              {type === 'image/jpeg' && (metadata.transparent || mismatch && resize.method === 'fit' && resize.background === 'transparent') &&
+                <p className="muted">Transparent areas will be replaced with a white background when converted to JPEG.</p>}
               <button className="primary w-full" type="submit">{busy ? 'Processing…' : 'Process image'}</button>
             </fieldset>
           </form>
         ) : <p className="muted" role="status">Loading image settings…</p>}
         {busy && <p className="sr-only" role="status">Processing image locally.</p>}
         {error && <p className="feedback" role="alert">{error}</p>}
-      </section>
-      {result && <ImageResult result={result} original={metadata} requirements={requirements} />}
+        {result && <ImageResult result={result} original={metadata} requirements={requirements} />}
+      </details>
     </>
   );
 }
