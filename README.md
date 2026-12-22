@@ -1,75 +1,37 @@
-# Refyn-Studio 1.3.0
+# Refyn-Studio 1.3.1
 
-Refyn-Studio is a Chrome extension that detects upload fields and common file requirements on websites. It allows users to validate website selections, choose files locally, and prepare images by resizing, compressing, and converting them to JPEG, PNG, or WebP formats. All image inspection and processing occur locally within the browser.
+Refyn-Studio is a Chrome extension that detects upload fields and common file requirements. Validate an existing website selection or choose a file in the side panel. For local images, resize, compress, convert to JPEG, PNG or WebP, then preview, revalidate and download a new copy. File inspection and image processing run in your browser.
 
-## Problem Statement
+## Setup
 
-Websites often have specific file requirements that are difficult to verify before uploading. Refyn-Studio provides a way to inspect these requirements and prepare images to meet them, ensuring compatibility before the upload process begins.
+Use Node.js 20 LTS or later and Chrome or Brave with Manifest V3 side panel support (Chromium 116 or later).
 
-## Features
+```sh
+npm install
+npm run build
+```
 
-- Detection of standard file upload fields in top-level documents and iframes.
-- Parsing of file requirements based on HTML attributes and nearby text.
-- Local image processing: resizing, compression, and format conversion.
-- Validation of images against detected requirements.
-- Direct replacement of files in website upload fields with safe verification.
-- Side panel interface for managing selections and processing.
-- Constraint solver for file size, format, dimension, and aspect-ratio requirements.
-- Conflict detection for contradictory requirements.
-- Upload preflight checks for final file validation.
-- Upload Doctor for explaining validation failures.
-- Requirement Lens for surfacing source evidence and unconfirmed guidance.
-- Smart Resizing using proportional fit with padding options.
+Open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and select the project's **dist** directory. Reload any website tabs that were already open.
 
-## Technology Stack
+Run `npm run dev` for a development build that watches files and rebuilds `dist`. After changes, reload the extension in Chrome and refresh the website tab. Stop the watcher with Ctrl+C.
 
-- **Framework:** React 18.3.1
-- **Styling:** Tailwind CSS 3.4.17, Autoprefixer 10.4.21
-- **Build Tool:** Vite 6.4.1
-- **Icons:** Lucide React 0.468.0
+## Use
 
-## Architecture Overview
+1. Click a website’s **Refyn-Studio** indicator or open the side panel from the extension popup.
+2. Select an upload field and review its detected requirements. Use **Edit requirements** to apply your own constraints.
+3. Choose a file locally or in the website field and review File Status.
+4. To edit an image, open Image Editor, choose a local image, enter optional dimensions, select an output format, and apply any configured size target. Preview and download the result, then select the downloaded copy on the website.
 
-Refyn-Studio uses a Manifest V3 architecture. The popup and side panel are built with React. A background service worker manages extension state, while content scripts handle field detection and file injection within the DOM. Browser storage is used to persist user preferences and session data.
+## Architecture
 
-## Installation and Build
+The popup and side panel use React, Lucide React and Tailwind CSS. Vite builds these entry points alongside the Manifest V3 background worker and content script. `src/content` contains detection, `src/background` routes indicator clicks, and `src/services` handles validation and browser Canvas processing. Chrome Storage retains compatible default preferences. Draft files and editor settings stay in the active upload document for the lifetime of their field.
 
-1. Ensure Node.js 20 LTS or later is installed.
-2. Install dependencies: `npm install`
-3. Build the project: `npm run build`
+**Fix & Apply** prepares a local or website-selected image and places it in the selected upload field after validation. On a multi-file field it replaces the first file and preserves the rest. Review the image before submitting the form yourself. Use **×** to close the panel, or use the browser’s close control if prompted.
 
-## Chrome Extension Loading
+## Limits
 
-1. Open `chrome://extensions` in your browser.
-2. Enable **Developer mode**.
-3. Click **Load unpacked**.
-4. Select the `dist` directory from the project folder.
-5. Reload any active website tabs to initialize the extension.
-
-## Usage
-
-1. Click the Refyn-Studio indicator on a website or open the side panel via the extension popup.
-2. Select an upload field to view its detected requirements.
-3. Choose a file locally or from the website field.
-4. Configure image settings (dimensions, format) if needed.
-5. Use **Fix & Apply** to process the image and replace the file in the website input.
-
-## Supported Functionality
-
-- Supported image formats: JPEG, PNG, WebP.
-- Supported input types: Standard `<input type="file">` elements.
-
-## Known Limitations
-
-- Functional testing is not claimed.
-- Detection is limited to standard file inputs.
-- Requirement parsing relies on English-language heuristics.
-- Image processing is subject to browser-based canvas and memory constraints.
-- Some websites may ignore synthetic input and change events or clear the file.
-- Image inspection and transfer are limited to 32 MiB.
-- Processing is limited to 8,192 pixels per edge and 24 megapixels.
-- If a field changes during processing, the user must review it and retry.
+Detection covers standard file inputs in the light DOM of accessible HTTP and HTTPS documents, including supported frames. Functional testing is not claimed. Detection is limited to standard file inputs. Requirement parsing relies on English-language heuristics. Image processing is subject to browser-based canvas and memory constraints. Some websites may ignore synthetic input and change events or clear the file. Image inspection and transfer are limited to 32 MiB. Processing is limited to 8,192 pixels per edge and 24 megapixels. If a field changes during processing, the user must review it and retry.
 
 ## Current Version
 
-1.3.0
+1.3.1
