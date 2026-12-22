@@ -3,6 +3,44 @@
 All notable changes to this project are documented in this file.
 The format follows Keep a Changelog and the project uses semantic versioning.
 
+## [1.3.1] - 2026-12-20
+
+### Added
+
+- Independent state management for local files, manual criteria, and editor settings per upload field
+- Field-specific help and dynamic limit detection
+- Final Check diagnostic display for upload validation
+
+### Improved
+
+- Requirement extraction and conflict detection logic
+- JPEG MIME type alias handling
+- Filename preservation for processed images
+- Upload criteria and image editor UI now default to collapsed states
+
+### Fixed
+
+- Inconsistent JPEG alias handling
+- Redundant navigation links in diagnostics
+- Incorrect basename generation during Canvas output
+- Requirement save acknowledgment visibility
+- Native number input UI behavior
+
+### Changed
+
+- Refined Fix & Apply workflow to include revalidation and repeat-processing prevention
+- Updated README documentation for setup and usage
+
+### Removed
+
+- Redundant Fix & Apply links within diagnostics
+
+### Known limitations
+
+- Cannot verify server-side acceptance or recover from site-controlled DOM changes
+- Draft state is invalidated by page navigation, reload, or field recreation
+- File size limit of 32 MiB and serialized draft budget of 64 MiB per document
+
 ## [1.3.0] - 2026-12-19
 
 ### Added
