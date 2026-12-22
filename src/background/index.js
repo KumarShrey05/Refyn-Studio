@@ -1,3 +1,14 @@
+import { webOrigin } from '../services/sitePreferences.js';
+
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (sender.id !== chrome.runtime.id || message?.type !== 'refyn-studio:top-origin' || !sender.tab) return;
+  chrome.webNavigation.getFrame({ tabId: sender.tab.id, frameId: 0 }).then(
+    (frame) => reply({ origin: webOrigin(frame?.url) }),
+    () => reply({ origin: null })
+  );
+  return true;
+});
+
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== chrome.runtime.id || message?.type !== 'refyn-studio:open' ||
       !sender.tab || !Number.isInteger(sender.tab.windowId)) {
