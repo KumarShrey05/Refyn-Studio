@@ -1,1 +1,1 @@
-export default { content: ['./*.html', './src/**/*.{js,jsx}'] };
+export default { darkMode: ['selector', '[data-theme="dark"]'], content: ['./*.html', './src/**/*.{js,jsx}'] };
