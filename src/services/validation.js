@@ -1,3 +1,4 @@
+import { filenameIssue } from './filenames.js';
 export const emptyRequirements = { formats: [], minBytes: null, maxBytes: null, width: null, height: null };
 
 const mimeExtensions = {
@@ -45,6 +46,59 @@ export function formatTokensOverlap(a, b) {
   const types = Object.keys(mimeExtensions).filter((type) => mimeExtensions[type].includes(extension));
   if (types.length) return types.some((type) => mimeMatches(mime, type));
   return !Object.hasOwn(mimeExtensions, mime);
+}
+
+// This is a display hint for detected website rules, not an encoder choice.
+// A wildcard or several different permitted formats has no single suffix.
+export function requiredExtension(requirements) {
+  const groups = formatGroups(requirements);
+  const literal = (requirements.filename?.extension ||
+    /\.([a-z0-9]+)$/i.exec(requirements.filename?.exact || '')?.[1] || '').toLowerCase();
+  if (requirements.filename?.conflict || requirements.issues?.length) return '';
+  const tokens = groups.flat().map(normalizeMime);
+  const concrete = tokens.filter((token) => token.startsWith('.') || Object.hasOwn(mimeExtensions, token));
+  if (!literal && !concrete.length) return '';
+  const candidates = Object.entries(mimeExtensions).flatMap(([mime, extensions]) =>
+    extensions.map((extension) => ({ mime, extension })));
+  for (const extension of [...concrete.filter((token) => token.startsWith('.')), ...(literal ? ['.' + literal] : [])]) {
+    if (!candidates.some((entry) => entry.extension === extension)) candidates.push({ mime: '', extension });
+  }
+  for (const mime of tokens.filter((token) => token.includes('/') && !token.endsWith('/*') && !Object.hasOwn(mimeExtensions, token))) {
+    candidates.push({ mime, extension: '' });
+  }
+  const matches = candidates.filter(({ mime, extension }) =>
+    (!literal || extension === '.' + literal) && groups.every((group) => group.some((token) => {
+      token = normalizeMime(token);
+      return token.startsWith('.') ? token === extension : Boolean(mime) && mimeMatches(token, mime);
+    })));
+  if (!matches.length) return '';
+  if (new Set(matches.map(({ mime, extension }) => mime || extension)).size !== 1) return '';
+  return matches[0].extension;
+}
+
+export function displayFormatGroups(requirements) {
+  const unique = new Map(formatGroups(requirements).map((group) => [[...group].sort().join(','), group]));
+  const groups = [...unique.values()];
+  function subset(token, candidate) {
+    if (token === candidate) return true;
+    if (candidate.startsWith('.')) return false;
+    if (token.startsWith('.')) {
+      return Object.entries(mimeExtensions).some(([mime, extensions]) =>
+        extensions.includes(token) && mimeMatches(candidate, mime));
+    }
+    return mimeMatches(candidate, token);
+  }
+  const meaningful = groups.filter((group, index) => !groups.some((other, i) => {
+    if (i === index || !other.every((token) => group.some((choice) => subset(token, choice)))) return false;
+    const equivalent = group.every((token) => other.some((choice) => subset(token, choice)));
+    return !equivalent || i < index;
+  }));
+  return [...new Set(meaningful.map((group) => {
+    const tokens = group.map((token) => token === 'image/jpeg' ? 'JPEG' : token);
+    const jpeg = tokens.filter((token) => /^\.(?:jpe?g|jpe|jfif)$/.test(token));
+    return [...(jpeg.length ? ['JPEG (' + jpeg.join(' or ') + ')'] : []),
+      ...tokens.filter((token) => !jpeg.includes(token))].join(' or ');
+  }))].join(' and ');
 }
 
 export function formatSize(bytes) {
@@ -104,7 +158,7 @@ export function validate(file, requirements) {
     ))) {
       format = result('Format', 'Unknown', 'The filename extension or reported file type is missing.');
     } else {
-      format = result('Format', 'Failed', 'Must match ' + missing.map((formats) => formats.join(' or ')).join(' and ') + '.');
+      format = result('Format', 'Failed', 'Required format: ' + displayFormatGroups(requirements) + '.');
     }
   }
   let size = result('File size', 'Unknown', 'No size requirement specified.');
@@ -142,6 +196,12 @@ export function validate(file, requirements) {
     else if (file.width * h === file.height * w) aspect = result('Aspect ratio', 'Passed', 'Matches ' + w + ':' + h + '.');
     else aspect = result('Aspect ratio', 'Failed', 'Required ' + w + ':' + h + '.');
   }
+  const filename = requirements.filename && Object.keys(requirements.filename).length ? requirements.filename : null;
+  if (filename) {
+    const issue = filenameIssue(file.name, filename);
+    return [format, size, dimensions, aspect, result('Filename', issue ? 'Failed' : 'Passed',
+      issue || 'Matches the website’s filename rules.')];
+  }
   return [format, size, dimensions, aspect];
 }
 
@@ -150,7 +210,8 @@ export function blockingChecks(file, requirements) {
     formatGroups(requirements).length > 0,
     requirements.minBytes != null || requirements.maxBytes != null,
     ['width', 'height', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight'].some((key) => requirements[key] != null),
-    Boolean(requirements.ratio)
+    Boolean(requirements.ratio),
+    Boolean(requirements.filename && Object.keys(requirements.filename).length)
   ];
   return validate(file, requirements).filter(({ state }, index) => required[index] && state !== 'Passed');
 }
