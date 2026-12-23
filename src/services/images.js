@@ -1,3 +1,4 @@
+import { drawOrientation, preparationSize } from './imagePreparation.js';
 import { imageType } from './preflight.js';
 import { normalizeMime } from './validation.js';
 import { imageLimits } from './constraints.js';
@@ -117,20 +118,21 @@ async function encode(canvas, type, { minBytes, maxBytes }, checkCurrent) {
   return { ...best, reached: !distance(best.blob.size) };
 }
 
-export async function processImage(file, original, { type, width, height, method = 'fit', background = 'transparent', forbidPadding = false, limits, checkCurrent }) {
+export async function processImage(file, original, { type, width, height, method = 'fit', background = 'transparent', forbidPadding = false, limits, checkCurrent, preparation }) {
   if (!Object.hasOwn(outputFormats, type)) throw new Error('Select a supported output format.');
   if (file.size > maxBytes || !original.width || !original.height) throw new Error('Choose a readable image within 32 MiB.');
   assertDimensions(original.width, original.height);
-  const dimensions = outputDimensions(original, width, height);
+  const crop = preparationSize(original, preparation);
+  const dimensions = outputDimensions(crop, width, height);
   const canvas = document.createElement('canvas');
   canvas.width = dimensions.width;
   canvas.height = dimensions.height;
   const context = canvas.getContext('2d', { alpha: type !== 'image/jpeg' });
   if (!context) throw new Error('Chrome could not allocate the image canvas.');
   try {
-    const bitmap = await createImageBitmap(file);
+    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
     try {
-      const layout = resizeLayout(bitmap, dimensions, method);
+      const layout = resizeLayout(crop, dimensions, method);
       if (forbidPadding && (layout.x > 0.001 || layout.y > 0.001)) {
         throw new Error('The field instructions prohibit padding. Review the resize options.');
       }
@@ -139,7 +141,33 @@ export async function processImage(file, original, { type, width, height, method
         context.fillRect(0, 0, canvas.width, canvas.height);
       }
       context.imageSmoothingQuality = 'high';
-      context.drawImage(bitmap, layout.x, layout.y, layout.width, layout.height);
+      context.beginPath();
+      context.rect(layout.x, layout.y, layout.width, layout.height);
+      context.clip();
+      if (preparation?.crop && (layout.width !== crop.width || layout.height !== crop.height)) {
+        // Isolate the selected pixels before interpolation so adjacent source
+        // pixels cannot bleed into the resized crop.
+        const cropped = document.createElement('canvas');
+        cropped.width = crop.width;
+        cropped.height = crop.height;
+        try {
+          const cropContext = cropped.getContext('2d');
+          if (!cropContext) throw new Error('Chrome could not allocate the crop canvas.');
+          cropContext.translate(-crop.x, -crop.y);
+          drawOrientation(cropContext, bitmap, preparation.rotation);
+          cropContext.drawImage(bitmap, 0, 0);
+          context.drawImage(cropped, layout.x, layout.y, layout.width, layout.height);
+        } finally {
+          cropped.width = 0;
+          cropped.height = 0;
+        }
+      } else {
+        context.translate(layout.x, layout.y);
+        context.scale(layout.width / crop.width, layout.height / crop.height);
+        context.translate(-crop.x, -crop.y);
+        drawOrientation(context, bitmap, preparation?.rotation);
+        context.drawImage(bitmap, 0, 0);
+      }
     } finally {
       bitmap.close();
     }
@@ -148,7 +176,7 @@ export async function processImage(file, original, { type, width, height, method
     const compatible = type === 'image/jpeg' ? /^\.(?:jpe?g|jfif|jpe)$/i.test(originalExtension)
       : originalExtension.toLowerCase() === '.' + outputFormats[type];
     const name = compatible ? file.name : (file.name.replace(/(?<=.)\.[^.]+$/, '') || 'image') + '.' + outputFormats[type];
-    const padded = method !== 'stretch' && original.width * dimensions.height !== original.height * dimensions.width;
+    const padded = method !== 'stretch' && crop.width * dimensions.height !== crop.height * dimensions.width;
     return { ...dimensions, name, type, size: blob.size, blob, quality, reached,
       flattened: type === 'image/jpeg' && Boolean(original.transparent || padded && background === 'transparent') };
   } finally {
