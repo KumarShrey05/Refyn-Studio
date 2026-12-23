@@ -1,23 +1,30 @@
-import { inspectFile, processImage, outputFormats } from './images.js';
+import { preparationSize } from './imagePreparation.js';
+import { filenameExtension, filenameIssue, resolvedFilename, splitName, supportsExtension } from './filenames.js';
+import { inspectFile, processImage, outputFormats, outputDimensions } from './images.js';
 import { blockingChecks, formatGroups, validate } from './validation.js';
 import { imageLimits, processingBounds, requirementConflict } from './constraints.js';
 
 const alternatives = { 'image/jpeg': ['jpeg', 'jfif', 'jpe'] };
 
-function encoders(requirements, name = '') {
+export function encoders(requirements, name = '') {
   return Object.entries(outputFormats).flatMap(([type, defaultExtension]) => {
     const original = /\.([^.]+)$/.exec(name)?.[1];
     const choices = [defaultExtension, ...(alternatives[type] || [])];
     if (original && choices.includes(original.toLowerCase())) choices.unshift(original);
-    const extension = choices.find((ext) =>
-      !formatGroups(requirements).length ||
-      validate({ name: 'image.' + ext, type, size: 1 }, requirements)[0].state === 'Passed'
+    const literal = filenameExtension(requirements.filename);
+    const extension = choices.find((ext) => (!literal || ext.toLowerCase() === literal) &&
+      (!formatGroups(requirements).length ||
+        validate({ name: 'image.' + ext, type, size: 1 }, requirements)[0].state === 'Passed')
     );
-    return extension ? [{ type, extension }] : [];
+    const exactSuffix = requirements.filename?.exact && splitName(requirements.filename.exact).extension;
+    return extension ? [{ type, extension: exactSuffix || extension }] : [];
   });
 }
 
 export function preparationIssue(requirements) {
+  if (requirements.filename?.unsupported) return {
+    title: 'Unsupported filename rule', detail: 'Review the website’s filename instructions and upload manually.'
+  };
   const conflict = requirementConflict(requirements);
   if (conflict) return { title: 'Conflicting requirements', detail: conflict };
   const formats = encoders(requirements);
@@ -78,7 +85,7 @@ function fidelity(result, original) {
   return resolutionScore(result, original) * transparency * (0.45 + 0.55 * result.quality);
 }
 
-export async function fixImage(file, requirements, checkCurrent, { method = 'fit', background = 'transparent' } = {}) {
+export async function fixImage(file, requirements, checkCurrent, { method = 'fit', background = 'transparent', customBase = null, preparation, editor } = {}) {
   const issue = preparationIssue(requirements);
   if (issue) throw new Error(issue.title + '. ' + issue.detail);
   const metadata = await inspectFile(file);
@@ -89,14 +96,29 @@ export async function fixImage(file, requirements, checkCurrent, { method = 'fit
     throw new Error('Unsupported processing. The source image exceeds 8,192 pixels per edge or 24 megapixels.');
   }
 
-  const formats = encoders(requirements, file.name).sort((a, b) => Number(b.type === file.type) - Number(a.type === file.type));
+  const geometry = preparationSize(metadata, preparation);
+  const formats = encoders(requirements, file.name).sort((a, b) => Number(b.type === (editor?.type || file.type)) - Number(a.type === (editor?.type || file.type)));
+  const validFormats = formats.filter(({ extension }) =>
+    !filenameIssue(resolvedFilename(file.name, extension, customBase, requirements.filename), requirements.filename));
+  if (!validFormats.length) {
+    const name = resolvedFilename(file.name, formats[0].extension, customBase, requirements.filename);
+    throw new Error(filenameIssue(name, requirements.filename));
+  }
+  const compatible = validFormats.find(({ type, extension }) => type === metadata.type && supportsExtension(type, extension));
+  if (compatible && !preparation?.crop && !preparation?.rotation && !editor?.width && !editor?.height && !editor?.type) {
+    const name = resolvedFilename(file.name, compatible.extension, customBase, requirements.filename);
+    const unchanged = { ...metadata, name, type: compatible.type };
+    if (name !== file.name && !blockingChecks(unchanged, requirements).length) {
+      return { result: { ...unchanged, blob: file, reached: true, quality: 1 } };
+    }
+  }
   const minBytes = requirements.minBytes ?? null;
   const maxBytes = Math.min(requirements.maxBytes ?? imageLimits.bytes, imageLimits.bytes);
   let best;
   let bestScore = -Infinity;
   let nearest;
   let closest = Infinity;
-  const measurements = new Map(formats.map(({ type }) => [type, new Map()]));
+  const measurements = new Map(validFormats.map(({ type }) => [type, new Map()]));
 
   async function measure(width, height, { type, extension }) {
     checkCurrent();
@@ -108,7 +130,7 @@ export async function fixImage(file, requirements, checkCurrent, { method = 'fit
     try {
       result = await processImage(file, metadata, {
         type, width: String(width), height: String(height), method, background,
-        forbidPadding: requirements.forbidPadding, limits: { minBytes, maxBytes }, checkCurrent
+        preparation, forbidPadding: requirements.forbidPadding, limits: { minBytes, maxBytes }, checkCurrent
       });
     } catch {
       checkCurrent();
@@ -116,8 +138,8 @@ export async function fixImage(file, requirements, checkCurrent, { method = 'fit
     }
     checkCurrent();
     samples.set(key, { width, height, size: result.size });
-    result.name = result.name.replace(/(?<=.)\.[^.]+$/, '.' + extension);
-    const score = fidelity(result, metadata);
+    result.name = resolvedFilename(file.name, extension, customBase, requirements.filename);
+    const score = fidelity(result, geometry);
     if (result.reached && !blockingChecks(result, requirements).length) {
       if (score > bestScore) {
         best = result;
@@ -132,9 +154,20 @@ export async function fixImage(file, requirements, checkCurrent, { method = 'fit
     }
   }
 
-  for (const [width, height] of candidateDimensions(metadata, requirements)) {
-    if (resolutionScore({ width, height }, metadata) <= bestScore) continue;
-    for (const format of formats) {
+  if (editor?.width || editor?.height || editor?.type) {
+    try {
+      const { width, height } = outputDimensions(geometry, editor.width || '', editor.height || '');
+      await measure(width, height, validFormats[0]);
+      if (best) return { result: best };
+    } catch (error) {
+      checkCurrent();
+      if (!(error instanceof Error)) throw error;
+    }
+  }
+
+  for (const [width, height] of candidateDimensions(geometry, requirements)) {
+    if (resolutionScore({ width, height }, geometry) <= bestScore) continue;
+    for (const format of validFormats) {
       await measure(width, height, format);
       if (bestScore === 1 && best.type === file.type) return { result: best };
     }
@@ -143,7 +176,7 @@ export async function fixImage(file, requirements, checkCurrent, { method = 'fit
   // Revisit measured sizes that straddle the byte window. This helps narrow
   // size ranges, especially with PNG where an encoder quality slider cannot.
   if (!best && minBytes !== null) {
-    for (const format of formats) {
+    for (const format of validFormats) {
       const samples = measurements.get(format.type);
       for (let attempt = 0; attempt < 4 && !best; attempt++) {
         const measured = [...samples.values()].filter(Boolean);
