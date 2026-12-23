@@ -17,3 +17,128 @@
   .muted { @apply text-xs leading-relaxed text-slate-600; }
   .feedback { @apply rounded-md bg-amber-50 p-2.5 text-xs leading-relaxed text-amber-950; }
 }
+
+/* Extension pages only. Inline indicators use their existing isolated styles. */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --surface: #192638;
+  --page: #101a29;
+  --line: #43546a;
+  --ink: #f1f6fd;
+  --muted-ink: #b9c8d9;
+}
+[data-theme="dark"] body { background: var(--page); color: var(--ink); }
+[data-theme="dark"] :is(.card,.field,.secondary,.bg-white) { background: var(--surface); color: var(--ink); border-color: var(--line); }
+[data-theme="dark"] :is(.bg-slate-50,.bg-slate-100) { background: #223349; }
+[data-theme="dark"] :is(.border-slate-100,.border-slate-200,.border-slate-300) { border-color: var(--line); }
+[data-theme="dark"] :is(.text-slate-500,.text-slate-600,.muted) { color: var(--muted-ink); }
+[data-theme="dark"] :is(.text-slate-900,.field) { color: var(--ink); }
+[data-theme="dark"] :is(.text-teal-700,.text-teal-800,.link-button,.text-emerald-800) { color: #86e7d1; }
+[data-theme="dark"] .bg-teal-50 { background: #2a514f; }
+[data-theme="dark"] :is(.feedback,.text-amber-800) { color: #ffe0a4; }
+[data-theme="dark"] .feedback { background: #493522; }
+[data-theme="dark"] .secondary:hover { background: #293f58; }
+[data-theme="dark"] :focus-visible { outline-color: #79e4d6; }
+
+.preview-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 0.65rem; }
+.preview-image { display: block; width: 100%; height: 7.5rem; object-fit: contain; border-radius: 0.375rem; background: #e9eff5; }
+.preview-alpha {
+  --checker: #d4deea;
+  background-image: conic-gradient(var(--checker) 25%, transparent 0 50%, var(--checker) 0 75%, transparent 0);
+  background-size: 12px 12px;
+}
+[data-theme="dark"] .preview-image { background-color: #172335; --checker: #35465d; }
+@media (max-width: 255px) {
+  .preview-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+.rf-crop-area {
+  position: relative;
+  margin-inline: auto;
+  background: #334155;
+  overflow: hidden;
+  touch-action: none;
+}
+.rf-crop-area img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  max-width: none;
+  user-select: none;
+  pointer-events: none;
+}
+.rf-crop-selection {
+  position: absolute;
+  border: 1px solid white;
+  box-shadow: 0 0 0 1000px rgb(0 0 0 / .5), inset 0 0 0 1px #334155;
+  background-image: linear-gradient(to right, transparent calc(100% - 1px), rgb(255 255 255 / .55) 0),
+    linear-gradient(to bottom, transparent calc(100% - 1px), rgb(255 255 255 / .55) 0);
+  background-size: calc(100% / 3) calc(100% / 3);
+  cursor: move;
+}
+.rf-crop-handle {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  background: white;
+  border: 1px solid #334155;
+  border-radius: 3px;
+}
+.rf-crop-nw { top: 0; left: 0; cursor: nwse-resize; }
+.rf-crop-ne { top: 0; right: 0; cursor: nesw-resize; }
+.rf-crop-sw { bottom: 0; left: 0; cursor: nesw-resize; }
+.rf-crop-se { bottom: 0; right: 0; cursor: nwse-resize; }
+.rf-crop-n { top: 0; left: calc(50% - 7px); cursor: ns-resize; }
+.rf-crop-s { bottom: 0; left: calc(50% - 7px); cursor: ns-resize; }
+.rf-crop-w { left: 0; top: calc(50% - 7px); cursor: ew-resize; }
+.rf-crop-e { right: 0; top: calc(50% - 7px); cursor: ew-resize; }
+
+/* Image Editor: compact controls and local, theme-aware interaction feedback. */
+.rf-image-editor {
+  --editor-hover: #f0fdfa;
+  --editor-active: #ccfbf1;
+  --editor-accent: #0f766e;
+  --editor-line: #cbd5e1;
+  --editor-feedback: #0f766e;
+  min-width: 0;
+}
+[data-theme="dark"] .rf-image-editor {
+  --editor-hover: #293f58;
+  --editor-active: #244b4c;
+  --editor-accent: #79e4d6;
+  --editor-line: #43546a;
+  --editor-feedback: #86e7d1;
+}
+.rf-editor-row { display: grid; gap: .5rem; align-items: stretch; }
+.rf-editor-row-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.rf-editor-row-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.rf-editor-row > * { min-width: 0; }
+.rf-image-editor button {
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, transform 90ms ease;
+}
+.rf-image-editor .rf-editor-button { min-width: 0; min-height: 36px; padding: .45rem .4rem; gap: .35rem; font-size: .8125rem; line-height: 1.2; }
+.rf-editor-button svg { flex-shrink: 0; }
+.rf-image-editor .secondary:not(:disabled):hover { background: var(--editor-hover); border-color: var(--editor-accent); }
+.rf-image-editor .secondary:not(:disabled):active { background: var(--editor-active); border-color: var(--editor-accent); }
+.rf-image-editor .primary:not(:disabled):active { background: #115e59; }
+.rf-image-editor button:not(:disabled):active { transform: translateY(1px); box-shadow: inset 0 1px 3px rgb(0 0 0 / .16); }
+.rf-image-editor button:disabled { opacity: .48; cursor: not-allowed; transform: none; box-shadow: none; }
+.rf-image-editor .secondary:disabled { background: transparent; border-color: var(--editor-line); }
+.rf-image-editor .primary:disabled { background: #115e59; }
+.rf-image-editor .rf-crop-toggle { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; width: 100%; padding-inline: .65rem; text-align: left; }
+.rf-crop-chevron { transition: transform 150ms ease; }
+.rf-image-editor .rf-crop-toggle[aria-expanded="true"] { background: var(--editor-active); border-color: var(--editor-accent); }
+.rf-crop-toggle[aria-expanded="true"] .rf-crop-chevron { transform: rotate(180deg); }
+.rf-crop-panel { margin-top: .65rem; border: 1px solid var(--editor-line); border-radius: .5rem; padding: .65rem; }
+.rf-crop-panel[hidden] { display: none; }
+.rf-crop-controls, .rf-crop-actions { display: grid; gap: .55rem; min-width: 0; }
+.rf-crop-meta { text-align: center; font-variant-numeric: tabular-nums; }
+.rf-crop-controls .field { padding: .4rem .5rem; font-size: .8125rem; }
+.rf-crop-controls .rf-crop-area { border-radius: .35rem; }
+.rf-editor-status { min-height: 1rem; margin-top: .35rem !important; font-size: .75rem; line-height: 1rem; color: var(--editor-feedback); }
+.rf-editor-confirmation { display: inline-flex; align-items: center; gap: .3rem; }
+.rf-editor-confirmation svg { flex-shrink: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .rf-image-editor button, .rf-crop-chevron { transition: none; }
+  .rf-image-editor button:not(:disabled):active { transform: none; }
+}
