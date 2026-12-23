@@ -14,7 +14,7 @@ export function selectionKey(input) {
   }).join(',');
 }
 
-export async function runFileAction(message, describe, resolveTarget) {
+export async function runFileAction(message, describe, resolveTarget, authorize) {
   function readTarget() {
     const { input, instance } = resolveTarget();
     if (!input.isConnected || input.type !== 'file' || input.matches(':disabled') ||
@@ -28,13 +28,15 @@ export async function runFileAction(message, describe, resolveTarget) {
     };
   }
   function checkSnapshot({ snapshot }) {
-    if (message.snapshot?.instance !== snapshot.instance ||
-        message.snapshot?.selection !== snapshot.selection ||
-        message.snapshot?.requirements !== snapshot.requirements) {
+    if (message.snapshot?.requirements !== snapshot.requirements) {
+      throw new Error('Upload requirements changed. Please review the updated criteria.');
+    }
+    if (message.snapshot?.instance !== snapshot.instance || message.snapshot?.selection !== snapshot.selection) {
       throw new Error('The upload field changed while Refyn Studio was processing. Review it and try again.');
     }
   }
 
+  await authorize();
   const target = readTarget();
   if (message.type === 'refyn-studio:prepare-apply') {
     const prior = applied.get(target.input);
@@ -69,7 +71,9 @@ export async function runFileAction(message, describe, resolveTarget) {
     const { failures } = await preflight(file, requirements);
     if (failures.length) throw new Error('Final Check failed. ' + failures.map(({ detail }) => detail).join(' '));
 
-    // Resolve again after the asynchronous decode. Assignment follows in the same turn.
+    // Re-read the persisted site gate after asynchronous image decoding.
+    await authorize();
+    // Resolve again after the asynchronous checks. Assignment follows in the same turn.
     const current = readTarget();
     checkSnapshot(current);
     if (current.input.ownerDocument.visibilityState === 'hidden') {
@@ -95,31 +99,38 @@ export async function runFileAction(message, describe, resolveTarget) {
         return false;
       }
     }
-    function rejected(allowRestore) {
+    function rejected(allowRestore, observed = true) {
       // Only roll back in the same synchronous attempt, on the same node, and
       // only when the site left our bytes or an empty selection behind.
       if (sameTarget() && holds(original)) {
-        return new Error('The site did not retain the replacement. The original selection is intact. Download the image to select it manually.');
+        return new Error(observed
+          ? 'The website did not retain the processed file. The original selection is intact.'
+          : 'Direct application is unavailable. The original selection is intact.');
       }
       if (allowRestore && sameTarget() && (holds(replacement) || holds([]))) {
         try {
           assign(original);
           if (holds(original)) {
-            return new Error('The site did not retain the replacement. The original field selection was restored. Download the image to select it manually.');
+            return new Error(observed
+              ? 'The website rejected the processed file. Your original file has been restored.'
+              : 'Direct application failed. Your original file has been restored.');
           }
         } catch {
           // The website or browser controls whether a file list is writable.
         }
       }
-      return new Error('The replacement could not be verified. Check the website field before continuing or select the downloaded image manually.');
+      if (observed && sameTarget() && holds([])) {
+        return new Error('The website cleared the processed file. Restoration could not be verified. Check the upload field.');
+      }
+      return new Error('The replacement could not be verified. Check the website field before continuing.');
     }
 
     try {
       assign(replacement);
     } catch {
-      throw rejected(true);
+      throw rejected(true, false);
     }
-    if (!sameTarget() || !holds(replacement)) throw rejected(true);
+    if (!sameTarget() || !holds(replacement)) throw rejected(true, false);
     input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     if (!sameTarget() || !holds(replacement)) throw rejected(true);
     input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -134,6 +145,6 @@ export async function runFileAction(message, describe, resolveTarget) {
     applied.set(input, {
       key: message.operationKey, configuration: message.configuration, snapshot: current.snapshot.requirements, selection
     });
-    return { applied: true, selection };
+    return { applied: true, replaced: original.length > 0, selection };
   }
 }
