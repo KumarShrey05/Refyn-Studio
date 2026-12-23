@@ -1,3 +1,4 @@
+import { filenameConflict } from './filenames.js';
 import { formatGroups, formatTokensOverlap } from './validation.js';
 
 export const imageLimits = { edge: 8192, pixels: 24_000_000, bytes: 32 * 1024 ** 2 };
@@ -16,12 +17,30 @@ export function parseRatio(value) {
   return [width / a, height / a];
 }
 
+function combineFilename(first = {}, second = {}) {
+  const joined = { ...first, ...second };
+  const min = lower(first.min, second.min);
+  const max = upper(first.max, second.max);
+  if (min != null) joined.min = min;
+  if (max != null) joined.max = max;
+  if (first.conflict || second.conflict) joined.conflict = first.conflict || second.conflict;
+  for (const key of ['exact', 'extension', 'pattern']) {
+    if (first[key] && second[key] && first[key] !== second[key]) {
+      if (key === 'pattern') joined.unsupported = true;
+      else joined.conflict = 'The website specifies incompatible filename requirements.';
+    }
+  }
+  return joined;
+}
+
 export function combineRequirements(first, second) {
   if (!second) return first;
   const combined = {
+    filename: combineFilename(first.filename, second.filename),
     forbidPadding: Boolean(first.forbidPadding || second.forbidPadding),
     formats: [...new Set([...first.formats, ...second.formats])],
-    formatGroups: [...formatGroups(first), ...formatGroups(second)],
+    formatGroups: [...new Map([...formatGroups(first), ...formatGroups(second)]
+      .map((group) => [[...group].sort().join(','), group])).values()],
     issues: [...(first.issues || []), ...(second.issues || [])]
   };
   for (const key of ['Bytes', 'Width', 'Height']) {
@@ -34,6 +53,7 @@ export function combineRequirements(first, second) {
     }
     combined[key] = first[key] ?? second[key] ?? null;
   }
+  combined.issues = [...new Set(combined.issues)];
   return combined;
 }
 
@@ -58,8 +78,10 @@ function ratioSteps(bounds, ratio) {
 
 export function requirementConflict(requirements) {
   if (requirements.issues?.length) return requirements.issues[0];
+  const nameConflict = filenameConflict(requirements.filename);
+  if (nameConflict) return nameConflict;
   const { minBytes, maxBytes, ratio } = requirements;
-  if (minBytes === 0 || maxBytes === 0) return 'File size limits must be positive.';
+  if (minBytes <= 0 && minBytes != null || maxBytes <= 0 && maxBytes != null) return 'File size limits must be positive.';
   if (minBytes != null && maxBytes != null && minBytes > maxBytes) {
     return 'The minimum file size exceeds the maximum.';
   }

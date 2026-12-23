@@ -1,3 +1,4 @@
+import { filenameIssue } from './filenames.js';
 import { imageLimits, requirementConflict } from './constraints.js';
 import { blockingChecks, validate } from './validation.js';
 
@@ -16,6 +17,8 @@ export async function preflight(file, requirements) {
   if (!file.size || file.size > imageLimits.bytes) {
     throw new Error('Final Check failed. The output must be within the 32 MiB transfer limit.');
   }
+  const nameIssue = filenameIssue(file.name, requirements.filename);
+  if (nameIssue) throw new Error('Final Check failed. ' + nameIssue);
   const type = await imageType(file);
   if (!type || type !== file.type) {
     throw new Error('Final Check failed. The actual output format does not match the declared image type.');
