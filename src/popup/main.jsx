@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PanelRightOpen } from 'lucide-react';
 import { AppHeader, WebsiteStatus } from '../components/AppHeader.jsx';
+import { WebsiteToggle } from '../components/WebsiteToggle.jsx';
 import { useWebsite } from '../hooks/useWebsite.js';
 import '../styles.css';
 
@@ -24,6 +25,7 @@ function Popup() {
         <section className="card">
           <h2 className="font-semibold">Current website</h2>
           <div className="muted"><WebsiteStatus website={website} /></div>
+            <WebsiteToggle key={website.origin} website={website} />
           {website.fields.length > 0 && (
             <ul className="max-h-40 space-y-1 overflow-auto border-t border-slate-100 pt-2">
               {website.fields.map((field) => <li className="break-words text-xs" key={field.id}>{field.label}</li>)}
