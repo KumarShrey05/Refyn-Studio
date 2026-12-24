@@ -1,7 +1,9 @@
+import { FilenameDoctor } from './FilenameDoctor.jsx';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { RefreshCw, Upload } from 'lucide-react';
 import { WebsiteStatus } from '../components/AppHeader.jsx';
+import { WebsiteToggle } from '../components/WebsiteToggle.jsx';
 import { useWebsite, useWebsiteFile } from '../hooks/useWebsite.js';
 import { combineRequirements } from '../services/constraints.js';
 import { emptyRequirements } from '../services/validation.js';
@@ -48,6 +50,9 @@ function SidePanel() {
   const validationRequirements = combineRequirements(detected, manual);
   const websiteFile = useWebsiteFile(website, field?.id, !local.file);
   const validationFile = local.file ? metadata : websiteFile.file;
+  const selectedName = local.naming && (local.file || local.naming.selection === field?.websiteSelection)
+    ? local.naming.base : null;
+  const saveName = (base, selection = field?.websiteSelection) => local.saveSettings({ naming: { base, selection } });
   const diagnosis = validationFile && diagnoseFile(validationFile, validationRequirements);
   const displayLabel = (entry, index) => website.fields.filter(({ label }) => label === entry.label).length > 1
     ? entry.label + ' (field ' + (index + 1) + ')' : entry.label;
@@ -81,6 +86,7 @@ function SidePanel() {
             </button>
           </div>
           <div className="muted"><WebsiteStatus website={website} /></div>
+            <WebsiteToggle key={website.origin} website={website} />
           {website.frames?.length > 1 && (
             <label className="block space-y-1">
               <span className="text-xs font-medium">Upload frame</span>
@@ -104,6 +110,7 @@ function SidePanel() {
           {website.preferredId && !field &&
             <p className="feedback" role="alert">The selected upload field is unavailable. Choose an available field.</p>}
         </section>
+        {website.status !== 'disabled' && <>
         <Requirements key={fieldKey} detected={detected} manual={manual} evidence={field?.evidence}
           setManual={(manual) => local.update({ manual })} />
         <section className="card">
@@ -132,20 +139,26 @@ function SidePanel() {
           )}
         </section>
         {interrupted && <p className="feedback" role="status">{interrupted}</p>}
+        {target && !website.selecting && (
+          <FilenameDoctor key={'filename/' + fieldKey + '/' + (local.file ? local.revision : field.websiteSelection)}
+            file={validationFile} detected={detected} requirements={validationRequirements} value={selectedName} saving={local.saving} save={saveName} />
+        )}
         {target && (
           <FixApply key={JSON.stringify([fieldKey, website.focusRevision, local.revision, requirements, detected])}
             target={target} image={validationFile} file={local.file} fromWebsite={!local.file}
-            manual={manual} ready={Boolean(validationFile?.width) && !website.selecting && !local.loading}
-            resize={local.resize} sourceRevision={local.revision} saveSettings={local.saveSettings}
+            manual={manual} customBase={selectedName} nameSetting={local.naming?.base} saveName={saveName}
+            ready={Boolean(validationFile?.width) && !website.selecting && !local.loading && !local.saving}
+            editor={local.file ? local.editorSettings : null} resize={local.resize} sourceRevision={local.revision} saveSettings={local.saveSettings}
             setInterrupted={setInterrupted} isSelecting={website.isSelecting} getSelectionIntent={website.getSelectionIntent} />
         )}
         {!local.file && websiteFile.file?.width && (
           <p className="muted px-1">Choose the image locally to use the manual image tools.</p>
         )}
         {local.file && metadata?.width > 0 && (
-          <ImageTools key={fieldKey + '/' + local.revision} file={local.file} metadata={metadata}
-            requirements={validationRequirements} settings={local.editorSettings} saveSettings={local.saveSettings} />
+          <ImageTools key={'editor/' + fieldKey + '/' + local.revision} file={local.file} metadata={metadata}
+            requirements={validationRequirements} detected={detected} customBase={selectedName} settings={local.editorSettings} saveSettings={local.saveSettings} />
         )}
+        </>}
       </main>
     </>
   );

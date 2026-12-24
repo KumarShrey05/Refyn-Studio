@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { parseRatio, requirementConflict } from '../services/constraints.js';
-import { formatGroups, formatSize, parseManual } from '../services/validation.js';
+import { displayFormatGroups, formatSize, parseManual } from '../services/validation.js';
 
 function toDraft(requirements) {
   return {
@@ -49,7 +49,7 @@ export function Requirements({ detected, manual, setManual, evidence }) {
   }
   const conflict = requirementConflict(shown);
   const constraints = [
-    ['Formats', formatGroups(shown).map((group) => group.join(' or ')).join(' and ')],
+    ['Formats', displayFormatGroups(shown)],
     ['Minimum file size', shown.minBytes != null ? formatSize(shown.minBytes) : null],
     ['Maximum file size', shown.maxBytes != null ? formatSize(shown.maxBytes) : null],
     ['Exact dimensions', shown.width != null || shown.height != null ?
@@ -58,7 +58,18 @@ export function Requirements({ detected, manual, setManual, evidence }) {
       (shown.minWidth ?? 'Any') + ' × ' + (shown.minHeight ?? 'Any') + ' px' : null],
     ['Maximum dimensions', shown.maxWidth != null || shown.maxHeight != null ?
       (shown.maxWidth ?? 'Any') + ' × ' + (shown.maxHeight ?? 'Any') + ' px' : null],
-    ['Aspect ratio', shown.ratio?.join(':')]
+    ['Aspect ratio', shown.ratio?.join(':')],
+    ['Required filename', shown.filename?.exact],
+    ['Required extension', shown.filename?.extension && '.' + shown.filename.extension],
+    ['Filename length', shown.filename?.min || shown.filename?.max
+      ? [shown.filename.min && 'at least ' + shown.filename.min, shown.filename.max && 'at most ' + shown.filename.max]
+        .filter(Boolean).join(', ') + ' characters' : null],
+    ['Filename restrictions', [
+      shown.filename?.noSpaces && 'No spaces',
+      shown.filename?.plain && 'ASCII letters, digits, dots, underscores and hyphens',
+      shown.filename?.pattern,
+      shown.filename?.unsupported && 'Pattern requires manual verification'
+    ].filter(Boolean).join(' · ')]
   ].filter(([, value]) => value);
 
   function update(key, value) {

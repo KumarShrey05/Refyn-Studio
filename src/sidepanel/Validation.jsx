@@ -22,7 +22,7 @@ export function Validation({ file, requirements }) {
             <Icon className={color + ' mt-0.5 shrink-0'} size={15} aria-hidden="true" />
             <div>
               <p className="text-xs font-medium">{state === 'Failed' ? {
-                Format: 'Review file format', Dimensions: 'Resize required',
+                Filename: 'Review filename', Format: 'Review file format', Dimensions: 'Resize required',
                 'Aspect ratio': 'Resize required', 'File size': 'Adjust file size'
               }[label] : label} <span className={color}>· {state === 'Failed' ? 'Needs attention' : state}</span></p>
               <p className="muted">{detail}</p>
