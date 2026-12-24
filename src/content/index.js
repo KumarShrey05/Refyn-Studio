@@ -1,4 +1,7 @@
-import { parseRequirements } from './requirements.js';
+import { disabledMessage, enabledOrigins, sitePrefix, webOrigin } from '../services/sitePreferences.js';
+import { contextualInstructions, instructionVisible } from './instructionContext.js';
+import { combineRequirements } from '../services/constraints.js';
+import { parseRequirements, parseScopedInstruction } from './requirements.js';
 import { imageType } from '../services/preflight.js';
 import { runFileAction, selectionKey } from './applyFile.js';
 import { createIndicator, isIndicator, placeIndicators } from './indicator.js';
@@ -17,6 +20,18 @@ let preferredId = null;
 let focusRevision = 0;
 let nextId = 1;
 let timer;
+let enabled = false;
+let topOrigin = window === window.top ? webOrigin(location.href) : null;
+const origin = webOrigin(location.href);
+let policyRevision = 0;
+let watchSelection;
+
+async function authorize() {
+  const revision = policyRevision;
+  if (!enabled || !topOrigin || !await enabledOrigins(topOrigin, origin) || revision !== policyRevision) {
+    throw new Error(disabledMessage);
+  }
+}
 const operations = new WeakMap();
 
 function notify() {
@@ -24,15 +39,35 @@ function notify() {
 }
 
 const policyNodes = new WeakSet();
+const discoveryParents = new WeakSet();
+const parsedFields = new WeakMap();
+
+function fieldAliases(input) {
+  const rowTitle = input.closest('tr')?.querySelector('th[scope="row"]')?.textContent;
+  const group = input.closest('fieldset');
+  const legend = group?.querySelector(':scope > legend');
+  const refs = (input.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+  return [input.id, input.name, input.getAttribute('aria-label'),
+    ...Array.from(input.labels || [], (label) => label.textContent),
+    ...refs.map((id) => document.getElementById(id)?.textContent),
+    rowTitle, group?.querySelectorAll(selector).length === 1 ? legend?.textContent : null];
+}
+
+function contexts(inputs) {
+  return contextualInstructions(inputs, fieldAliases, { policy: policyNodes, discovery: discoveryParents });
+}
 const policyAttributes = {
   'data-min-size': 'Minimum size', 'data-max-size': 'Maximum size',
   'data-min-bytes': 'Minimum size', 'data-max-bytes': 'Maximum size',
   'data-min-width': 'Minimum width', 'data-max-width': 'Maximum width',
   'data-min-height': 'Minimum height', 'data-max-height': 'Maximum height',
-  'data-width': 'Width', 'data-height': 'Height', 'data-aspect-ratio': 'Aspect ratio'
+  'data-width': 'Width', 'data-height': 'Height', 'data-aspect-ratio': 'Aspect ratio',
+  'data-required-filename': 'Required filename', 'data-filename-pattern': 'Filename pattern',
+  'data-max-filename-length': 'Maximum filename length', 'data-min-filename-length': 'Minimum filename length',
+  'data-required-extension': 'Required extension'
 };
 
-function describe(input) {
+function describe(input, context) {
   const labels = Array.from(input.labels || [], (label) => {
     policyNodes.add(label);
     return label.textContent.trim();
@@ -52,6 +87,9 @@ function describe(input) {
   const data = Object.entries(policyAttributes).flatMap(([attribute, label]) => {
     const value = input.getAttribute(attribute)?.trim();
     if (!value) return [];
+    if (attribute === 'data-required-filename') return [label + ': "' + value + '"'];
+    if (attribute.includes('filename-length') && /^\d+$/.test(value)) return [label + ': ' + value + ' characters'];
+    if (attribute === 'data-required-extension') return [label + ': .' + value.replace(/^\./, '')];
     if (/^\d+$/.test(value) && /size|bytes/.test(attribute)) return [label + ': ' + value + ' bytes'];
     if (/^\d+$/.test(value) && /width|height/.test(attribute)) return [label + ': ' + value + ' px'];
     return [label + ': ' + value];
@@ -69,7 +107,7 @@ function describe(input) {
     const help = parent.querySelectorAll('small, [data-upload-requirements], [data-file-requirements], [class*="hint"], [class*="help"], [class*="requirement"]');
     for (const element of help) {
       const hint = element.textContent.trim();
-      if (hint && hint.length <= 350 && !element.querySelector(selector) &&
+      if (hint && hint.length <= 350 && instructionVisible(element) && !element.querySelector(selector) &&
           !/\b(?:recommended|suggested|optional|for example)\b/i.test(hint)) scoped.push(hint);
     }
     if (scoped.length) break;
@@ -81,13 +119,23 @@ function describe(input) {
     ['Linked form instructions', shared]
   ];
   const instructions = [...new Set(groups.flatMap(([, values]) => values).filter(Boolean))].join(' • ').slice(0, 2800);
-  const hint = nearby && !instructions.includes(nearby) && !scoped.length ? nearby.slice(0, 240) : null;
+  const records = context?.records || [];
+  const key = JSON.stringify([input.accept, instructions, records.map(({ text }) => text)]);
+  let cached = parsedFields.get(input);
+  if (cached?.key !== key) {
+    const requirements = records.reduce((result, { text }) =>
+      combineRequirements(result, parseScopedInstruction(text)), parseRequirements(input.accept, instructions));
+    cached = { key, requirements };
+    parsedFields.set(input, cached);
+  }
+  const hint = context?.unconfirmed ||
+    (nearby && !instructions.includes(nearby) && !scoped.length ? nearby.slice(0, 240) : null);
   return {
     label: (labels.join(' ') || ariaLabel || names[0] || input.name || input.id || 'Upload field').slice(0, 100),
-    requirements: parseRequirements(input.accept, instructions),
+    requirements: cached.requirements,
     evidence: {
       sources: [input.accept && 'File input accept attribute', ...groups.filter(([, values]) =>
-        values.some(Boolean)).map(([source]) => source)].filter(Boolean),
+        values.some(Boolean)).map(([source]) => source), ...new Set(records.map(({ source }) => source))].filter(Boolean),
       nearbyHint: hint
     }
   };
@@ -103,6 +151,7 @@ function selectField(id) {
 
 function createField(input, identity, id = String(nextId++)) {
   const host = createIndicator(async () => {
+    if (!enabled) return false;
     reconcile();
     if (fields.get(input)?.id !== id) return false;
     selectField(id);
@@ -193,13 +242,15 @@ function reconcile() {
 
 let previousFields;
 function describeFields(inputs) {
+  const mapped = contexts(inputs);
   return inputs.map((input) => {
     const { id, instance } = fields.get(input);
-    return { id, instance, websiteSelection: selectionKey(input), ...describe(input) };
+    return { id, instance, websiteSelection: selectionKey(input), ...describe(input, mapped.get(input)) };
   });
 }
 function flush() {
   timer = undefined;
+  if (!enabled) return;
   const inputs = reconcile();
   placeIndicators(inputs, fields, selector);
   const snapshot = JSON.stringify(describeFields(inputs));
@@ -227,7 +278,7 @@ const observer = new MutationObserver((records) => {
       const { target, attributeName } = record;
       if (isIndicator(target)) return false;
       if (attributeName === 'style' || attributeName === 'class') {
-        return target.matches('input, label, button, [role], [aria-controls], [aria-owns]') ||
+        return nearPolicy(target) || discoveryParents.has(target) || target.matches('input, label, button, [role], [aria-controls], [aria-owns]') ||
           Boolean(target.querySelector(selector));
       }
       return true;
@@ -236,7 +287,8 @@ const observer = new MutationObserver((records) => {
     return [...record.addedNodes, ...record.removedNodes].some((node) => {
       if (isIndicator(node)) return !node.isConnected && record.target.isConnected &&
         [...fields.values()].some(({ host }) => host === node);
-      return nearPolicy(record.target) || node.nodeType === Node.ELEMENT_NODE &&
+      return nearPolicy(record.target) || discoveryParents.has(record.target) ||
+        node.nodeType === Node.ELEMENT_NODE &&
         (node.matches(selector + ', label, [id]') || Boolean(node.querySelector(selector + ', label, [id]')));
     });
   });
@@ -246,15 +298,6 @@ const observer = new MutationObserver((records) => {
       .some((node) => node.nodeType === Node.ELEMENT_NODE && (node.matches('iframe, frame') || node.querySelector('iframe, frame'))))) {
     notify();
   }
-});
-
-flush();
-observer.observe(document.documentElement, {
-  childList: true, subtree: true, characterData: true, attributes: true,
-  attributeFilter: ['type', 'accept', 'aria-describedby', 'aria-labelledby', 'aria-label', 'aria-details',
-    'id', 'name', 'form', 'for', 'hidden', 'disabled', 'webkitdirectory',
-    'class', 'style', 'role', 'inert', 'aria-controls', 'aria-owns',
-    'data-upload-requirements', 'data-file-requirements', 'data-pick', 'data-file-picker', 'data-upload-trigger', ...Object.keys(policyAttributes)]
 });
 
 function onChange(event) {
@@ -267,11 +310,9 @@ function onChange(event) {
   }
   if (field || fields.has(event.target)) notify();
 }
-document.addEventListener('change', onChange, true);
-window.addEventListener('resize', scheduleFlush);
 // Programmatic FileList changes need not fire input/change.
 let priorSelection;
-const watchSelection = setInterval(() => {
+function observeSelection() {
   if (document.hidden) return;
   const selected = [...fields].find(([, field]) => field.id === preferredId)?.[0];
   const next = selected?.isConnected ? preferredId + ':' + selectionKey(selected) : null;
@@ -279,7 +320,72 @@ const watchSelection = setInterval(() => {
     priorSelection = next;
     notify();
   }
-}, 900);
+}
+
+function stopDetection() {
+  observer.disconnect();
+  clearTimeout(timer);
+  timer = undefined;
+  clearInterval(watchSelection);
+  document.removeEventListener('change', onChange, true);
+  window.removeEventListener('resize', scheduleFlush);
+  for (const field of fields.values()) field.host.remove();
+  fields.clear();
+  identities.clear();
+  preferredId = null;
+  initialized = false;
+  previousFields = undefined;
+  priorSelection = undefined;
+}
+
+function startDetection() {
+  flush();
+  observer.observe(document.documentElement, {
+  childList: true, subtree: true, characterData: true, attributes: true,
+  attributeFilter: ['type', 'accept', 'aria-describedby', 'aria-labelledby', 'aria-label', 'aria-details',
+    'id', 'name', 'form', 'for', 'hidden', 'disabled', 'webkitdirectory',
+    'class', 'style', 'role', 'inert', 'aria-hidden', 'open', 'aria-controls', 'aria-owns',
+    'data-upload-requirements', 'data-file-requirements', 'data-pick', 'data-file-picker', 'data-upload-trigger', ...Object.keys(policyAttributes)]
+});
+  document.addEventListener('change', onChange, true);
+  window.addEventListener('resize', scheduleFlush);
+  watchSelection = setInterval(observeSelection, 900);
+}
+
+async function refreshPolicy() {
+  const revision = ++policyRevision;
+  let allow = false;
+  try {
+    if (!topOrigin) {
+      const result = await chrome.runtime.sendMessage({ type: 'refyn-studio:top-origin' });
+      topOrigin = result?.origin || null;
+    }
+    allow = Boolean(topOrigin && origin && await enabledOrigins(topOrigin, origin));
+  } catch {
+    // Inaccessible top-level origins are intentionally left inactive.
+  }
+  if (revision !== policyRevision || enabled === allow) return;
+  enabled = allow;
+  focusRevision++;
+  if (allow) startDetection();
+  else stopDetection();
+  notify();
+}
+
+function onPreferenceChange(changes, area) {
+  if (area !== 'local') return;
+  const keys = [sitePrefix + origin, sitePrefix + topOrigin];
+  if (!keys.some((key) => Object.hasOwn(changes, key))) return;
+  if (enabled && keys.some((key) => changes[key]?.newValue === true)) {
+    enabled = false;
+    focusRevision++;
+    stopDetection();
+    notify();
+  }
+  refreshPolicy();
+}
+chrome.storage.onChanged.addListener(onPreferenceChange);
+refreshPolicy();
 
 async function summarize(file) {
   const detail = { name: file.name, size: file.size, type: file.type };
@@ -303,6 +409,9 @@ function onMessage(message, sender, reply) {
   if (!['refyn-studio:fields', 'refyn-studio:select', 'refyn-studio:deactivate', 'refyn-studio:prepare-apply',
     'refyn-studio:apply', 'refyn-studio:release', 'refyn-studio:file', 'refyn-studio:editor'].includes(message?.type)) return;
 
+  if (!enabled) return reply(message.type === 'refyn-studio:fields'
+    ? { fields: [], host: location.hostname, disabled: true }
+    : { error: disabledMessage });
   if (message.type !== 'refyn-studio:fields' && message.documentId !== documentId) {
     return reply({ error: 'The page changed. Select the target upload field again.' });
   }
@@ -374,6 +483,7 @@ function onMessage(message, sender, reply) {
     }
     const resolveTarget = () => {
       const current = reconcile().find((candidate) => fields.get(candidate).id === message.id);
+      if (!enabled) throw new Error(disabledMessage);
       if (!current || preferredId !== message.id || focusRevision !== message.focusRevision ||
           (message.operationId && (operations.get(current)?.id !== message.operationId ||
             operations.get(current).editorRevision !== fields.get(current).editorRevision))) {
@@ -381,7 +491,9 @@ function onMessage(message, sender, reply) {
       }
       return { input: current, instance: fields.get(current).instance };
     };
-    runFileAction(message, describe, resolveTarget).then(
+    // Each preflight phase uses a live DOM association, independent of observer timing.
+    const readCriteria = (target) => describe(target, contexts([...fields.keys()]).get(target));
+    runFileAction(message, readCriteria, resolveTarget, authorize).then(
       (result) => reply(result),
       (error) => reply({ error: error.message || 'The website could not replace the file.' })
     );
@@ -407,10 +519,9 @@ chrome.runtime.onConnect?.addListener((port) => {
 });
 window.addEventListener('pagehide', (event) => {
   if (event.persisted) return;
-  observer.disconnect();
-  clearTimeout(timer);
-  clearInterval(watchSelection);
-  document.removeEventListener('change', onChange, true);
-  window.removeEventListener('resize', scheduleFlush);
+  enabled = false;
+  policyRevision++;
+  stopDetection();
+  chrome.storage.onChanged.removeListener(onPreferenceChange);
   chrome.runtime.onMessage.removeListener(onMessage);
 });
