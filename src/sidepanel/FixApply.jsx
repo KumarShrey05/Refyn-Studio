@@ -1,3 +1,4 @@
+import { preparationSize } from '../services/imagePreparation.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CircleCheck, Download, WandSparkles } from 'lucide-react';
 import { combineRequirements } from '../services/constraints.js';
@@ -8,7 +9,7 @@ import { packFile, unpackFile } from '../services/fileTransfer.js';
 import { defaultResize, ResizeOptions } from './ResizeOptions.jsx';
 import { Validation } from './Validation.jsx';
 
-export function FixApply({ target, image, file, fromWebsite, manual, ready, isSelecting, getSelectionIntent, setInterrupted, sourceRevision, resize: savedResize, saveSettings }) {
+export function FixApply({ target, image, file, fromWebsite, manual, customBase, nameSetting, saveName, ready, isSelecting, getSelectionIntent, setInterrupted, sourceRevision, resize: savedResize, editor, saveSettings }) {
   const requirements = combineRequirements(target.detected, manual);
   const issue = preparationIssue(requirements);
   const request = useRef(null);
@@ -16,14 +17,18 @@ export function FixApply({ target, image, file, fromWebsite, manual, ready, isSe
   const [output, setOutput] = useState(null);
   const [download, setDownload] = useState(null);
   const [checked, setChecked] = useState(false);
-  const resize = savedResize || defaultResize;
-  const configuration = JSON.stringify([manual, resize]);
+  const resize = savedResize || editor?.resize || defaultResize;
+  const state = editor?.preparation?.present;
+  const preparation = state?.crop || state?.rotation ? { crop: state.crop, rotation: state.rotation } : undefined;
+  const geometry = image?.width && preparationSize(image, preparation);
+  const outputSettings = { width: editor?.width, height: editor?.height, type: editor?.type };
+  const configuration = JSON.stringify([manual, resize, customBase, preparation, outputSettings]);
   const operationKey = JSON.stringify([fromWebsite ? 'website' : sourceRevision, configuration]);
   const latestSettings = useRef(operationKey);
   latestSettings.current = operationKey;
   const resizeRelevant = image?.width && (requirements.forbidPadding || Boolean(requirements.ratio ||
     requirements.width && requirements.height &&
-      requirements.width * image.height !== requirements.height * image.width));
+      requirements.width * geometry.height !== requirements.height * geometry.width));
 
   function release(operation) {
     if (operation.released) return;
@@ -50,6 +55,14 @@ export function FixApply({ target, image, file, fromWebsite, manual, ready, isSe
     request.current = null;
   }, [setInterrupted]);
   useEffect(() => {
+    setStatus(null);
+    setOutput(null);
+    setChecked(false);
+  }, [nameSetting]);
+  useEffect(() => {
+    if (!request.current) { setStatus(null); setOutput(null); setChecked(false); }
+  }, [operationKey]);
+  useEffect(() => {
     if (!output) return;
     const url = URL.createObjectURL(output.blob);
     setDownload({ output, url });
@@ -57,7 +70,7 @@ export function FixApply({ target, image, file, fromWebsite, manual, ready, isSe
   }, [output]);
 
   async function apply() {
-    if (request.current || isSelecting() || issue) return;
+    if (!ready || request.current || isSelecting() || issue) return;
     setInterrupted('');
     const operation = { id: crypto.randomUUID() };
     const selectionIntent = getSelectionIntent();
@@ -100,9 +113,9 @@ export function FixApply({ target, image, file, fromWebsite, manual, ready, isSe
         return;
       }
       if (snapshot?.requirements !== JSON.stringify(target.detected)) {
-        throw new Error('The website requirements changed. Refresh upload fields before trying again.');
+        throw new Error('Upload requirements changed. Please review the updated criteria.');
       }
-      const { result, blocked } = await fixImage(fromWebsite ? unpackFile(source) : file, requirements, checkCurrent, resizeRelevant ? resize : defaultResize);
+      const { result, blocked } = await fixImage(fromWebsite ? unpackFile(source) : file, requirements, checkCurrent, { ...resize, customBase, preparation, editor: outputSettings });
       checkCurrent();
       setOutput(result);
       if (blocked) {
@@ -122,7 +135,9 @@ export function FixApply({ target, image, file, fromWebsite, manual, ready, isSe
       setStatus({ busy: true, committing: true, message: 'Applying the checked file…' });
       const response = await send('refyn-studio:apply', { snapshot, output: payload, manual });
       if (!response.applied) throw new Error('The website did not confirm replacement.');
-      setStatus({ message: 'File successfully applied to ' + target.label + '.', selection: response.selection });
+      if (fromWebsite && customBase != null) saveName(customBase, response.selection);
+      setStatus({ message: (response.replaced ? 'Existing file successfully replaced in ' : 'File successfully applied to ') +
+        target.label + '.', selection: response.selection });
     } catch (error) {
       if (request.current === operation) setStatus({ error: true, message: error.message });
     } finally {
@@ -158,6 +173,8 @@ export function FixApply({ target, image, file, fromWebsite, manual, ready, isSe
           </h3>
           {checked && <p className="muted">{confirmed ? 'All confirmed requirements met.' : 'The image passed local checks. No upload requirements were confirmed.'}</p>}
           <p className="break-words text-xs">{output.type.split('/')[1].toUpperCase()} · {formatSize(output.size)} · {output.width} × {output.height} px</p>
+          <p className="muted break-all">{output.name}</p>
+          {checked && status?.error && <p className="muted">Your file is ready. Download it to upload manually.</p>}
           {output.flattened && <p className="muted">Transparent areas will be replaced with a white background when converted to JPEG.</p>}
           {!checked && <Validation file={output} requirements={requirements} />}
           {checked && !status?.error && !status?.busy && status?.message && (
