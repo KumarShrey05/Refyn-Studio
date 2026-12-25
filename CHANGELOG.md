@@ -3,6 +3,43 @@
 All notable changes to this project are documented in this file.
 The format follows Keep a Changelog and the project uses semantic versioning.
 
+## [1.4.0] - 2026-12-22
+
+### Added
+
+- Image Editor with crop, rotate, and orientation correction tools
+- Filename Doctor for website-compatible file naming
+- Dark and light mode theme support
+- Website toggle to enable or disable extension assistance per site
+- Before-and-After image preview comparison
+- Theme initialization script for consistent UI loading
+
+### Improved
+
+- Contextual requirement detection now scans adjacent form instructions, headings, and description lists
+- Requirement parsing logic for better handling of structured website instructions
+- Image Editor UI with improved layout and state management (Undo/Redo/Reset)
+- Final check validation before field assignment
+
+### Fixed
+
+- Requirement detection scope boundaries to prevent cross-form instruction leakage
+- Conflict resolution for mandatory format requirements
+- Observer refresh logic to handle dynamic list edits
+
+### Changed
+
+- Renamed UI branding from 'Refyn-Studio' to 'Refyn Studio'
+- Updated README and documentation to reflect new features and refined detection capabilities
+
+### Known limitations
+
+- Image inspection limited to 32 MiB
+- Processing limited to 8,192 pixels per edge and 24 megapixels
+- PNG format does not support lossy quality settings
+- Complex merged-cell policy tables and ambiguous text may not be correctly parsed
+- Some websites may clear or ignore synthetic file selections
+
 ## [1.3.1] - 2026-12-20
 
 ### Added
