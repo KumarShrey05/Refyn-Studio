@@ -1,4 +1,4 @@
-import { copyFileSync, readdirSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { build, defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -36,6 +36,12 @@ export default defineConfig({
           }
         });
         copyFileSync(path('manifest.json'), path('dist/manifest.json'));
+        mkdirSync(path('dist/pdf-assets'), { recursive: true });
+        for (const directory of ['cmaps', 'standard_fonts', 'iccs']) {
+          cpSync(path('node_modules/pdfjs-dist/' + directory), path('dist/pdf-assets/' + directory), { recursive: true });
+        }
+        copyFileSync(path('node_modules/pdfjs-dist/LICENSE'), path('dist/pdf-assets/LICENSE'));
+        copyFileSync(path('node_modules/pdf-lib/LICENSE.md'), path('dist/pdf-assets/pdf-lib-LICENSE.md'));
       }
     }
   ],
