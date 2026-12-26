@@ -4,7 +4,7 @@ export const maxTransferBytes = 32 * 1024 ** 2;
 
 export async function packFile(file) {
   if (file.size < 1 || file.size > maxTransferBytes) {
-    throw new Error('File transfer supports images up to 32 MiB.');
+    throw new Error('File transfer supports files up to 32 MiB.');
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
   const chunks = [];
@@ -22,7 +22,7 @@ export function unpackFile(payload) {
   }
   const binary = atob(payload.data);
   if (!binary.length || binary.length > maxTransferBytes) {
-    throw new Error('File transfer supports images up to 32 MiB.');
+    throw new Error('File transfer supports files up to 32 MiB.');
   }
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
