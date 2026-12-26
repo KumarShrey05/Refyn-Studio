@@ -1,3 +1,5 @@
+import { unpackFile } from '../services/fileTransfer.js';
+import { inspectPdf } from '../services/pdf.js';
 import { webOrigin } from '../services/sitePreferences.js';
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
@@ -27,4 +29,13 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   chrome.storage.session?.remove('refyn-studio:frame:' + tabId).catch(() => {});
+});
+
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (sender.id !== chrome.runtime.id || message?.type !== 'refyn-studio:inspect-pdf' || !sender.tab) return;
+  Promise.resolve().then(() => inspectPdf(unpackFile(message.file))).then(
+    (details) => reply({ details }),
+    (error) => reply({ error: error.message })
+  );
+  return true;
 });
