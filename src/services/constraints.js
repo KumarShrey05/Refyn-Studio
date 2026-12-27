@@ -43,7 +43,7 @@ export function combineRequirements(first, second) {
       .map((group) => [[...group].sort().join(','), group])).values()],
     issues: [...(first.issues || []), ...(second.issues || [])]
   };
-  for (const key of ['Bytes', 'Width', 'Height']) {
+  for (const key of ['Bytes', 'Width', 'Height', 'Pages']) {
     combined['min' + key] = lower(first['min' + key], second['min' + key]);
     combined['max' + key] = upper(first['max' + key], second['max' + key]);
   }
@@ -87,6 +87,10 @@ export function requirementConflict(requirements) {
   }
   for (const key of ['width', 'height', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight']) {
     if (requirements[key] === 0) return 'Dimensions must be at least one pixel.';
+  }
+  const { minPages, maxPages } = requirements;
+  if ((minPages != null || maxPages != null) && ((maxPages ?? Infinity) < (minPages ?? 1) || minPages === 0)) {
+    return 'The minimum and maximum page counts disagree.';
   }
   const bounds = dimensionBounds(requirements);
   if (bounds.some(([min, max]) => min > max)) {
