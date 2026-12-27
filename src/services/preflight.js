@@ -1,3 +1,4 @@
+import { hasPdfHeader, pdfType } from './pdfFormat.js';
 import { filenameIssue } from './filenames.js';
 import { imageLimits, requirementConflict } from './constraints.js';
 import { blockingChecks, validate } from './validation.js';
@@ -11,7 +12,7 @@ export async function imageType(file) {
   return '';
 }
 
-export async function preflight(file, requirements) {
+export async function preflight(file, requirements, inspectPdf) {
   const conflict = requirementConflict(requirements);
   if (conflict) throw new Error('Conflicting requirements. ' + conflict);
   if (!file.size || file.size > imageLimits.bytes) {
@@ -19,14 +20,22 @@ export async function preflight(file, requirements) {
   }
   const nameIssue = filenameIssue(file.name, requirements.filename);
   if (nameIssue) throw new Error('Final Check failed. ' + nameIssue);
-  const type = await imageType(file);
+  const type = await hasPdfHeader(file) ? pdfType : await imageType(file);
   if (!type || type !== file.type) {
-    throw new Error('Final Check failed. The actual output format does not match the declared image type.');
+    throw new Error('Final Check failed. The actual output format does not match the declared file type.');
   }
   const fileDetails = { name: file.name, type, size: file.size };
   // Check the output filename and the actual type even if the site has no format hint.
   const [format] = validate(fileDetails, { ...requirements, formatGroups: [[type]] });
   if (format.state !== 'Passed') throw new Error('Final Check failed. ' + format.detail);
+  if (type === pdfType) {
+    try {
+      Object.assign(fileDetails, await inspectPdf(file));
+    } catch (error) {
+      throw new Error('Final Check failed. ' + error.message);
+    }
+    return { fileDetails, failures: blockingChecks(fileDetails, requirements) };
+  }
   let bitmap;
   try {
     bitmap = await createImageBitmap(file);
