@@ -196,13 +196,22 @@ export function validate(file, requirements) {
     else if (file.width * h === file.height * w) aspect = result('Aspect ratio', 'Passed', 'Matches ' + w + ':' + h + '.');
     else aspect = result('Aspect ratio', 'Failed', 'Required ' + w + ':' + h + '.');
   }
+  const pages = [];
+  const { minPages, maxPages } = requirements;
+  if (minPages != null || maxPages != null) {
+    pages.push(!file.pages ? result('Page count', 'Unknown', 'The PDF page count could not be verified.')
+      : file.pages < (minPages ?? 1) || file.pages > (maxPages ?? Infinity)
+        ? result('Page count', 'Failed', 'Required ' + (minPages != null ? 'at least ' + minPages : '') +
+          (minPages != null && maxPages != null ? ' and ' : '') + (maxPages != null ? 'at most ' + maxPages : '') + ' pages.')
+        : result('Page count', 'Passed', file.pages + ' pages meets the requirement.'));
+  }
   const filename = requirements.filename && Object.keys(requirements.filename).length ? requirements.filename : null;
   if (filename) {
     const issue = filenameIssue(file.name, filename);
     return [format, size, dimensions, aspect, result('Filename', issue ? 'Failed' : 'Passed',
-      issue || 'Matches the website’s filename rules.')];
+      issue || 'Matches the website’s filename rules.'), ...pages];
   }
-  return [format, size, dimensions, aspect];
+  return [format, size, dimensions, aspect, ...pages];
 }
 
 export function blockingChecks(file, requirements) {
@@ -213,5 +222,5 @@ export function blockingChecks(file, requirements) {
     Boolean(requirements.ratio),
     Boolean(requirements.filename && Object.keys(requirements.filename).length)
   ];
-  return validate(file, requirements).filter(({ state }, index) => required[index] && state !== 'Passed');
+  return validate(file, requirements).filter(({ state, label }, index) => (required[index] || label === 'Page count') && state !== 'Passed');
 }
