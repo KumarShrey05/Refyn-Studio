@@ -2,6 +2,12 @@ import { packFile, unpackFile } from '../services/fileTransfer.js';
 
 import { combineRequirements } from '../services/constraints.js';
 import { preflight } from '../services/preflight.js';
+export async function inspectPdfInExtension(file) {
+  const response = await chrome.runtime.sendMessage({ type: 'refyn-studio:inspect-pdf', file: await packFile(file) });
+  if (!response?.details) throw new Error(response?.error || 'The PDF could not be inspected.');
+  return response.details;
+}
+
 const fileIds = new WeakMap();
 let nextFileId = 1;
 const applied = new WeakMap();
@@ -44,7 +50,7 @@ export async function runFileAction(message, describe, resolveTarget, authorize)
         prior.snapshot === target.snapshot.requirements &&
         prior.selection === target.snapshot.selection) {
       const requirements = combineRequirements(target.requirements, message.manual);
-      const { failures } = await preflight(target.input.files[0], requirements);
+      const { failures } = await preflight(target.input.files[0], requirements, inspectPdfInExtension);
       const live = readTarget();
       if (!failures.length && live.snapshot.selection === prior.selection &&
           live.snapshot.requirements === prior.snapshot && live.input === target.input) {
@@ -52,7 +58,7 @@ export async function runFileAction(message, describe, resolveTarget, authorize)
       }
     }
     const file = message.readSource ? target.input.files[0] : null;
-    if (message.readSource && !file) throw new Error('Select an image in this upload field first.');
+    if (message.readSource && !file) throw new Error('Select a file in this upload field first.');
     return { snapshot: target.snapshot, source: file ? await packFile(file) : null };
   }
 
@@ -68,7 +74,7 @@ export async function runFileAction(message, describe, resolveTarget, authorize)
     checkSnapshot(target);
     const file = unpackFile(message.output);
     const requirements = combineRequirements(target.requirements, message.manual);
-    const { failures } = await preflight(file, requirements);
+    const { failures } = await preflight(file, requirements, inspectPdfInExtension);
     if (failures.length) throw new Error('Final Check failed. ' + failures.map(({ detail }) => detail).join(' '));
 
     // Re-read the persisted site gate after asynchronous image decoding.
