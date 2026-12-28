@@ -1,3 +1,4 @@
+import { hasPdfHeader, isPdf } from './pdfFormat.js';
 import { drawOrientation, preparationSize } from './imagePreparation.js';
 import { imageType } from './preflight.js';
 import { normalizeMime } from './validation.js';
@@ -19,7 +20,11 @@ function assertDimensions(width, height) {
 export async function inspectFile(file) {
   const metadata = { name: file.name, size: file.size, type: file.type };
   if (!file.size) return { ...metadata, issue: 'The selected file is empty.' };
-  if (file.size > maxBytes) return { ...metadata, issue: 'Image inspection is limited to 32 MiB.' };
+  if (file.size > maxBytes) return { ...metadata, issue: 'File inspection is limited to 32 MiB.' };
+  if (isPdf(file) || await hasPdfHeader(file)) {
+    try { return await (await import('./pdf.js')).inspectPdf(file); }
+    catch (error) { return { ...metadata, issue: error.message }; }
+  }
   if (!file.type.startsWith('image/') && !/\.(jpe?g|jfif|png|webp|gif|bmp|avif|ico|svg)$/i.test(file.name)) {
     return metadata;
   }
