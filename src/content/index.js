@@ -1,9 +1,10 @@
+import { hasPdfHeader, isPdf } from '../services/pdfFormat.js';
 import { disabledMessage, enabledOrigins, sitePrefix, webOrigin } from '../services/sitePreferences.js';
 import { contextualInstructions, instructionVisible } from './instructionContext.js';
 import { combineRequirements } from '../services/constraints.js';
 import { parseRequirements, parseScopedInstruction } from './requirements.js';
 import { imageType } from '../services/preflight.js';
-import { runFileAction, selectionKey } from './applyFile.js';
+import { inspectPdfInExtension, runFileAction, selectionKey } from './applyFile.js';
 import { createIndicator, isIndicator, placeIndicators } from './indicator.js';
 
 const selector = 'input[type="file" i]';
@@ -389,6 +390,10 @@ refreshPolicy();
 
 async function summarize(file) {
   const detail = { name: file.name, size: file.size, type: file.type };
+  if (isPdf(file) || await hasPdfHeader(file)) {
+    try { return await inspectPdfInExtension(file); }
+    catch (error) { return { ...detail, issue: error.message }; }
+  }
   if (file.size <= 32 * 1024 ** 2 && (/^image\//.test(file.type) ||
       /\.(jpe?g|png|webp|gif|bmp|avif|ico)$/i.test(file.name))) {
     try {
@@ -455,13 +460,17 @@ function onMessage(message, sender, reply) {
     if (message.instance !== field.instance) return reply({ error: 'This upload field was recreated.' });
     if (message.patch) {
       const { patch } = message;
-      if (patch.file?.data && patch.file.data.length > 4 * Math.ceil(32 * 1024 ** 2 / 3)) {
-        return reply({ error: 'Local file persistence is limited to 32 MiB.' });
-      }
-      if (patch.file) {
-        let bytes = patch.file.data.length;
-        for (const other of fields.values()) if (other !== field) bytes += other.editor?.file?.data.length || 0;
-        if (bytes > 64 * 1024 ** 2) return reply({ error: 'Clear another local selection to free space on this page.' });
+      if ('file' in patch || 'pdfExtras' in patch) {
+        const next = { ...field.editor, ...patch };
+        const encodedBytes = (editor) => (editor?.file?.data.length || 0) +
+          (editor?.pdfExtras || []).reduce((total, file) => total + file.data.length, 0);
+        const bytes = encodedBytes(next);
+        if (bytes > 4 * Math.ceil(32 * 1024 ** 2 / 3) || next.pdfExtras?.length > 11) {
+          return reply({ error: 'Keep this field’s source files within 32 MiB and 12 files.' });
+        }
+        let total = bytes;
+        for (const other of fields.values()) if (other !== field) total += encodedBytes(other.editor);
+        if (total > 64 * 1024 ** 2) return reply({ error: 'Clear another local selection to free space on this page.' });
       }
       field.editor = { ...field.editor, ...patch };
       field.editorRevision = (field.editorRevision || 0) + 1;
