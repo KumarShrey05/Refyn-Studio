@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { packFile, unpackFile } from '../services/fileTransfer.js';
 
-const empty = { file: null, revision: '', manual: null, resize: null, editorSettings: null, naming: null };
+const empty = { file: null, revision: '', manual: null, resize: null, editorSettings: null, naming: null, pdfSettings: null, pdfExtras: [] };
 export function useFieldEditor(website, field) {
   const key = field && [website.tabId, website.frameId, website.documentId, field.id, field.instance].join('/');
   const [entry, setEntry] = useState(null);
@@ -24,7 +24,7 @@ export function useFieldEditor(website, field) {
       if (request !== latest.current) return;
       if (response?.error) throw new Error(response.error);
       const editor = response?.editor || {};
-      setEntry({ key, ...empty, ...editor, file: editor.file ? unpackFile(editor.file) : null });
+      setEntry({ key, ...empty, ...editor, file: editor.file ? unpackFile(editor.file) : null, pdfExtras: (editor.pdfExtras || []).map(unpackFile) });
     }).catch(() => {
       if (request === latest.current) {
         setError({ key, message: 'The saved selection could not be restored.' });
@@ -55,10 +55,17 @@ export function useFieldEditor(website, field) {
       if (request !== selectionRequest.current) return;
       const revision = crypto.randomUUID();
       const editorSettings = file ? { ...entry?.editorSettings, preparation: null, cropDraft: null } : null;
-      await update({ file: payload, revision, naming: null, editorSettings }, { file, revision, naming: null, editorSettings });
+      const reset = { revision, naming: null, editorSettings, pdfSettings: null, pdfExtras: [] };
+      await update({ ...reset, file: payload }, { ...reset, file });
     } catch (cause) {
       if (request === selectionRequest.current) setError({ key, message: cause.message });
     }
+  }
+
+  async function savePdfExtras(files, pdfSettings) {
+    const selection = selectionRequest.current;
+    const packed = await Promise.all(files.map(packFile));
+    if (selection === selectionRequest.current) await update({ pdfExtras: packed, pdfSettings }, { pdfExtras: files, pdfSettings });
   }
 
   function saveSettings(patch) {
@@ -66,5 +73,5 @@ export function useFieldEditor(website, field) {
   }
 
   return { ...(entry?.key === key ? entry : empty), loading: Boolean(key && entry?.key !== key),
-    saving: writes > 0, error: error && error.key === key ? error.message : null, select, update, saveSettings };
+    saving: writes > 0, error: error && error.key === key ? error.message : null, select, update, saveSettings, savePdfExtras };
 }
