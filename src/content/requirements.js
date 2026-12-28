@@ -79,7 +79,7 @@ export function parseRequirements(accept, instructions) {
     forbidPadding: /\b(?:no padding|padding (?:is )?(?:not allowed|prohibited)|do not (?:add|use) padding)\b/i.test(text),
     formats: [...new Set(groups.flat())], formatGroups: groups,
     minBytes: null, maxBytes: null, width: null, height: null,
-    minWidth: null, maxWidth: null, minHeight: null, maxHeight: null, ratio: null, issues: []
+    minPages: null, maxPages: null, minWidth: null, maxWidth: null, minHeight: null, maxHeight: null, ratio: null, issues: []
   };
   function limit(key, value) {
     if (value === null) {
@@ -175,6 +175,16 @@ export function parseRequirements(accept, instructions) {
   for (const match of text.matchAll(/\b(\d{1,6}\s*[:/]\s*\d{1,6})\s+aspect\s+ratio\b/gi)) {
     const ratio = parseRatio(match[1]);
     if (ratio) exact('ratio', ratio);
+  }
+  for (const fragment of instructions.split(/[.!?;•\n]/)) {
+    if (/\b(?:optional|recommend(?:ed)?|prefer(?:red)?|example|if|may)\b/i.test(fragment)) continue;
+    const exact = /\b(?:exactly|must (?:contain|have|be))\s+(\d{1,3})\s+pages?\b/i.exec(fragment);
+    const bound = /\b(at least|min(?:imum)?(?: of)?|at most|max(?:imum)?(?: of)?|up to|no more than)\s+(\d{1,3})\s+pages?\b/i.exec(fragment);
+    if (exact) {
+      limit('minPages', Number(exact[1]));
+      limit('maxPages', Number(exact[1]));
+    }
+    if (bound) limit(/^(?:at least|min)/i.test(bound[1]) ? 'minPages' : 'maxPages', Number(bound[2]));
   }
   return requirements;
 }
