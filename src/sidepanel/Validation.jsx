@@ -8,7 +8,7 @@ const statuses = {
 };
 
 export function fileSummary(file) {
-  return [formatSize(file.size), file.width && file.height && (file.width + ' × ' + file.height + ' px')]
+  return [formatSize(file.size), file.pages && (file.pages + (file.pages === 1 ? ' page' : ' pages')), file.width && file.height && (file.width + ' × ' + file.height + ' px')]
     .filter(Boolean).join(' · ');
 }
 
@@ -23,7 +23,7 @@ export function Validation({ file, requirements }) {
             <div>
               <p className="text-xs font-medium">{state === 'Failed' ? {
                 Filename: 'Review filename', Format: 'Review file format', Dimensions: 'Resize required',
-                'Aspect ratio': 'Resize required', 'File size': 'Adjust file size'
+                'Aspect ratio': 'Resize required', 'Page count': 'Review page count', 'File size': 'Adjust file size'
               }[label] : label} <span className={color}>· {state === 'Failed' ? 'Needs attention' : state}</span></p>
               <p className="muted">{detail}</p>
             </div>
