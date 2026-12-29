@@ -1,3 +1,4 @@
+import { pdfType } from '../services/pdfFormat.js';
 import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { encoders } from '../services/fixImage.js';
@@ -7,7 +8,7 @@ import { cleanBaseName, filenameIssue, resolvedFilename, splitName } from '../se
 export function FilenameDoctor({ file, detected, requirements, value, save, saving }) {
   const [draft, setDraft] = useState(null);
   const [open, setOpen] = useState(false);
-  const outputs = file ? encoders(requirements, file.name) : [];
+  const outputs = file?.type === pdfType ? [{ type: pdfType, extension: 'pdf' }] : file ? encoders(requirements, file.name) : [];
   const suffix = requiredExtension(detected);
   const current = outputs.find(({ type }) => type === file?.type) || outputs[0];
   const extension = current?.extension;
