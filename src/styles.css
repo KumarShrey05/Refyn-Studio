@@ -142,3 +142,16 @@ html[data-theme="dark"] {
   .rf-image-editor button, .rf-crop-chevron { transition: none; }
   .rf-image-editor button:not(:disabled):active { transform: none; }
 }
+
+.rf-pdf-editor :is(fieldset, select) { min-inline-size: 0; max-inline-size: 100%; }
+.rf-pdf-editor :is(.primary, .secondary):not(:disabled):active {
+  box-shadow: inset 0 0 0 2px currentColor;
+}
+.rf-pdf-editor .secondary[aria-pressed="true"] {
+  border-color: #0f766e;
+  box-shadow: inset 0 0 0 1px #0f766e;
+}
+[data-theme="dark"] .rf-pdf-editor .secondary[aria-pressed="true"] {
+  border-color: #79e4d6;
+  box-shadow: inset 0 0 0 1px #79e4d6;
+}
