@@ -43,7 +43,7 @@ function ImageResult({ result, original, requirements }) {
   );
 }
 
-export function ImageTools({ file, metadata, requirements, detected, customBase, settings, saveSettings }) {
+export function ImageTools({ file, metadata, requirements, detected, customBase, settings, saveSettings, children }) {
   const [preferences] = useImagePreferences();
   const [draft, setDraft] = useState(settings || {});
   const [open, setOpen] = useState(false);
@@ -256,6 +256,7 @@ export function ImageTools({ file, metadata, requirements, detected, customBase,
           pending={live?.key === key && live.pending} error={liveStatus?.key === key ? liveStatus.error : null}
           processing={liveStatus?.key === key && liveStatus.processing} />}
         {result?.key === key && !nameIssue && <ImageResult result={{ ...result, name }} original={metadata} requirements={requirements} />}
+        {children}
       </details>
     </>
   );
