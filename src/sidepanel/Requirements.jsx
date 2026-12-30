@@ -13,6 +13,8 @@ function toDraft(requirements) {
     minWidth: requirements.minWidth ?? '',
     maxWidth: requirements.maxWidth ?? '',
     minHeight: requirements.minHeight ?? '',
+    minPages: requirements.minPages ?? '',
+    maxPages: requirements.maxPages ?? '',
     maxHeight: requirements.maxHeight ?? '',
     ratio: requirements.ratio?.join(':') || ''
   };
@@ -26,7 +28,9 @@ const numericFields = [
   ['minWidth', 'Minimum width (px)', 1],
   ['maxWidth', 'Maximum width (px)', 1],
   ['minHeight', 'Minimum height (px)', 1],
-  ['maxHeight', 'Maximum height (px)', 1]
+  ['maxHeight', 'Maximum height (px)', 1],
+  ['minPages', 'Minimum PDF pages', 1],
+  ['maxPages', 'Maximum PDF pages', 1]
 ];
 
 export function Requirements({ detected, manual, setManual, evidence }) {
@@ -58,6 +62,8 @@ export function Requirements({ detected, manual, setManual, evidence }) {
       (shown.minWidth ?? 'Any') + ' × ' + (shown.minHeight ?? 'Any') + ' px' : null],
     ['Maximum dimensions', shown.maxWidth != null || shown.maxHeight != null ?
       (shown.maxWidth ?? 'Any') + ' × ' + (shown.maxHeight ?? 'Any') + ' px' : null],
+    ['Minimum PDF pages', shown.minPages],
+    ['Maximum PDF pages', shown.maxPages],
     ['Aspect ratio', shown.ratio?.join(':')],
     ['Required filename', shown.filename?.exact],
     ['Required extension', shown.filename?.extension && '.' + shown.filename.extension],
@@ -86,10 +92,10 @@ export function Requirements({ detected, manual, setManual, evidence }) {
     setSaving(true);
     try {
       const requirements = parseManual(values);
-      for (const key of ['minWidth', 'maxWidth', 'minHeight', 'maxHeight']) {
+      for (const key of ['minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'minPages', 'maxPages']) {
         const dimension = values[key] === '' ? null : Number(values[key]);
         if (dimension != null && (!Number.isSafeInteger(dimension) || dimension < 1)) {
-          throw new Error('Enter positive whole-pixel dimensions.');
+          throw new Error('Enter positive whole numbers for dimensions and pages.');
         }
         requirements[key] = dimension;
       }
@@ -149,7 +155,7 @@ export function Requirements({ detected, manual, setManual, evidence }) {
             {manual.formats.length > 0 && <li>Formats {manual.formats.join(', ')}</li>}
             {manual.minBytes != null && <li>Minimum file size {formatSize(manual.minBytes)}</li>}
             {manual.maxBytes != null && <li>Maximum file size {formatSize(manual.maxBytes)}</li>}
-            {['width', 'height', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight'].filter((key) => manual[key] != null).map((key) => (
+            {['width', 'height', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'minPages', 'maxPages'].filter((key) => manual[key] != null).map((key) => (
               <li key={key}>{numericFields.find(([name]) => name === key)[1]} {manual[key]}</li>
             ))}
             {manual.ratio && <li>Aspect ratio {manual.ratio.join(':')}</li>}
