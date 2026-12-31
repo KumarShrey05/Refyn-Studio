@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Refyn Studio",
-  "version": "1.4.0",
-  "description": "Check upload requirements and prepare images locally.",
+  "version": "1.5.0",
+  "description": "Check upload requirements and prepare images and PDFs locally.",
   "minimum_chrome_version": "116",
   "permissions": ["sidePanel", "storage", "webNavigation"],
   "action": { "default_popup": "popup.html", "default_title": "Refyn Studio" },
