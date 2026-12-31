@@ -1,7 +1,9 @@
+import { pdfType } from '../services/pdfFormat.js';
+import { resolvedFilename } from '../services/filenames.js';
 import { preparationSize } from '../services/imagePreparation.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CircleCheck, Download, WandSparkles } from 'lucide-react';
-import { combineRequirements } from '../services/constraints.js';
+import { combineRequirements, requirementConflict } from '../services/constraints.js';
 import { blockingChecks, formatSize, validate } from '../services/validation.js';
 import { preflight } from '../services/preflight.js';
 import { fixImage, preparationIssue } from '../services/fixImage.js';
@@ -9,9 +11,11 @@ import { packFile, unpackFile } from '../services/fileTransfer.js';
 import { defaultResize, ResizeOptions } from './ResizeOptions.jsx';
 import { Validation } from './Validation.jsx';
 
-export function FixApply({ target, image, file, fromWebsite, manual, customBase, nameSetting, saveName, ready, isSelecting, getSelectionIntent, setInterrupted, sourceRevision, resize: savedResize, editor, saveSettings }) {
+export function FixApply({ target, image, file, fromWebsite, manual, customBase, nameSetting, saveName, ready, isSelecting, getSelectionIntent, setInterrupted, sourceRevision, resize: savedResize, editor, saveSettings, prepared, awaitingOutput }) {
   const requirements = combineRequirements(target.detected, manual);
-  const issue = preparationIssue(requirements);
+  const document = prepared?.type === pdfType || !prepared && image?.type === pdfType;
+  const conflict = requirementConflict(requirements);
+  const issue = document ? conflict && { title: 'Conflicting requirements', detail: conflict } : preparationIssue(requirements);
   const request = useRef(null);
   const [status, setStatus] = useState(null);
   const [output, setOutput] = useState(null);
@@ -22,7 +26,7 @@ export function FixApply({ target, image, file, fromWebsite, manual, customBase,
   const preparation = state?.crop || state?.rotation ? { crop: state.crop, rotation: state.rotation } : undefined;
   const geometry = image?.width && preparationSize(image, preparation);
   const outputSettings = { width: editor?.width, height: editor?.height, type: editor?.type };
-  const configuration = JSON.stringify([manual, resize, customBase, preparation, outputSettings]);
+  const configuration = JSON.stringify([manual, resize, customBase, preparation, outputSettings, prepared?.id, awaitingOutput]);
   const operationKey = JSON.stringify([fromWebsite ? 'website' : sourceRevision, configuration]);
   const latestSettings = useRef(operationKey);
   latestSettings.current = operationKey;
@@ -105,7 +109,7 @@ export function FixApply({ target, image, file, fromWebsite, manual, customBase,
 
     setOutput(null);
     setChecked(false);
-    setStatus({ busy: true, message: 'Preparing image locally…' });
+    setStatus({ busy: true, message: 'Preparing file locally…' });
     try {
       const { snapshot, source, alreadyApplied, selection } = await send('refyn-studio:prepare-apply', { readSource: fromWebsite, manual });
       if (alreadyApplied) {
@@ -115,7 +119,18 @@ export function FixApply({ target, image, file, fromWebsite, manual, customBase,
       if (snapshot?.requirements !== JSON.stringify(target.detected)) {
         throw new Error('Upload requirements changed. Please review the updated criteria.');
       }
-      const { result, blocked } = await fixImage(fromWebsite ? unpackFile(source) : file, requirements, checkCurrent, { ...resize, customBase, preparation, editor: outputSettings });
+      const input = prepared ? new File([prepared.blob], prepared.name, { type: prepared.type })
+        : fromWebsite ? unpackFile(source) : file;
+      let result, blocked;
+      if (document) {
+        const name = prepared?.name || resolvedFilename(input.name, 'pdf', customBase, requirements.filename);
+        result = { ...image, ...prepared, name, type: pdfType, size: input.size, blob: input };
+      } else if (prepared && !blockingChecks(prepared, requirements).length) {
+        result = prepared;
+      } else {
+        ({ result, blocked } = await fixImage(input, requirements, checkCurrent,
+          { ...resize, customBase, preparation: prepared ? undefined : preparation, editor: prepared ? undefined : outputSettings }));
+      }
       checkCurrent();
       setOutput(result);
       if (blocked) {
@@ -123,13 +138,13 @@ export function FixApply({ target, image, file, fromWebsite, manual, customBase,
         throw new Error('No suitable output found for this image within the processing limits. ' + problems.join(' '));
       }
       setStatus({ busy: true, message: 'Checking the final file and upload field…' });
-      const prepared = new File([result.blob], result.name, { type: result.type });
-      const { fileDetails, failures } = await preflight(prepared, requirements);
+      const encoded = new File([result.blob], result.name, { type: result.type });
+      const { fileDetails, failures } = await preflight(encoded, requirements, async (pdf) => (await import('../services/pdf.js')).inspectPdf(pdf));
       checkCurrent();
       setOutput({ ...result, ...fileDetails });
       if (failures.length) throw new Error('Final Check failed. ' + failures.map(({ detail }) => detail).join(' '));
       setChecked(true);
-      const payload = await packFile(prepared);
+      const payload = await packFile(encoded);
       checkCurrent();
       operation.committing = true;
       setStatus({ busy: true, committing: true, message: 'Applying the checked file…' });
@@ -155,7 +170,7 @@ export function FixApply({ target, image, file, fromWebsite, manual, customBase,
       </button>
       <p className="muted">Target <strong>{target.label}</strong>. Replaces the first file if one is selected.</p>
       {issue && <p className="feedback" role="alert"><strong>{issue.title}.</strong> {issue.detail}</p>}
-      {!ready && !status && !issue && <p className="muted">Select a readable image to continue.</p>}
+      {!ready && !status && !issue && <p className="muted">{awaitingOutput ? 'Choose a prepared output to continue.' : 'Select a readable file to continue.'}</p>}
       {Boolean(resizeRelevant) && <fieldset disabled={status?.busy}>
         <ResizeOptions value={resize} onChange={(value) => {
           setStatus(null);
@@ -169,10 +184,10 @@ export function FixApply({ target, image, file, fromWebsite, manual, customBase,
         <div className="space-y-2 rounded-md border border-slate-200 bg-slate-50 p-3">
           <h3 className="flex items-center gap-2 text-sm font-semibold">
             {checked && !status?.error && <CircleCheck size={16} className="text-teal-700" aria-hidden="true" />}
-            {checked ? 'Final Check' : 'Prepared image'}
+            {checked ? 'Final Check' : document ? 'Prepared PDF' : 'Prepared image'}
           </h3>
-          {checked && <p className="muted">{confirmed ? 'All confirmed requirements met.' : 'The image passed local checks. No upload requirements were confirmed.'}</p>}
-          <p className="break-words text-xs">{output.type.split('/')[1].toUpperCase()} · {formatSize(output.size)} · {output.width} × {output.height} px</p>
+          {checked && <p className="muted">{confirmed ? 'All confirmed requirements met.' : 'The file passed local checks. No upload requirements were confirmed.'}</p>}
+          <p className="break-words text-xs">{output.type.split('/')[1].toUpperCase()} · {formatSize(output.size)}{output.pages ? ' · ' + output.pages + (output.pages === 1 ? ' page' : ' pages') : output.width ? ' · ' + output.width + ' × ' + output.height + ' px' : ''}</p>
           <p className="muted break-all">{output.name}</p>
           {checked && status?.error && <p className="muted">Your file is ready. Download it to upload manually.</p>}
           {output.flattened && <p className="muted">Transparent areas will be replaced with a white background when converted to JPEG.</p>}
@@ -182,7 +197,7 @@ export function FixApply({ target, image, file, fromWebsite, manual, customBase,
           )}
           {download?.output === output && (
             <a className="secondary w-full" href={download.url} download={output.name}>
-              <Download size={16} aria-hidden="true" /> Download Image
+              <Download size={16} aria-hidden="true" /> {document ? 'Download PDF' : 'Download Image'}
             </a>
           )}
         </div>
