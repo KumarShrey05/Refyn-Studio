@@ -41,24 +41,32 @@ async function compressPdf(file, info, settings, requirements, signal, progress)
   if (settings.mode === 'target' && (!Number.isSafeInteger(max) || max <= 0)) {
     throw new Error('Enter a positive target size in KB or select a field with a confirmed maximum.');
   }
+  if (settings.mode !== 'strong' && max != null && file.size <= max) {
+    return { blob: file, target: max, note: 'The original already meets the size target.' };
+  }
+  const allowAggressive = settings.mode !== 'recommended' && settings.raster;
   const preserved = await preserveCompression(file, info);
   let best = preserved;
   const goal = settings.mode === 'target' ? max : requirements.maxBytes;
   if (settings.mode === 'target' && preserved.size <= max) return { blob: preserved, target: max };
   const { optimizePdfImages } = await import('./pdfImageOptimization.js');
-  const variants = settings.mode === 'target' ? [[.88, 2400], [.75, 1800], [.60, 1400], [.45, 1100]]
+  const variants = settings.mode === 'target' ? [[.88, 2400], [.75, 1800], [.60, 1400], ...(allowAggressive ? [[.45, 1100]] : [])]
     : settings.mode === 'strong' ? [[.64, 1600]] : [[.86, 2600]];
-  for (const [quality, edge] of variants) {
+  for (const [index, [quality, edge]] of variants.entries()) {
     signal.throwIfAborted();
     progress('Optimizing embedded images…');
-    const input = await readPdf(file);
+    const input = index === 0 ? info : await readPdf(file);
     if (await optimizePdfImages(input.document, quality, edge, signal)) {
       const candidate = await serializePdf(input.document);
-      if (candidate.size < best.size) best = candidate;
+      if (candidate.size < best.size && (candidate.size <= (goal ?? 0) || candidate.size <= best.size * 0.95)) best = candidate;
     }
     if (settings.mode === 'target' && best.size <= max) break;
   }
-  if (!settings.raster || settings.mode === 'target' && best.size <= max) return { blob: best, target: goal };
+  if (!allowAggressive || settings.mode === 'target' && best.size <= max) return {
+    blob: best, target: goal,
+    note: settings.mode === 'target' && best.size > max
+      ? 'The protected output is above the target. You can allow stronger compression or choose a larger limit.' : undefined
+  };
   const { withRenderedPdf, renderPage } = await import('./pdfRender.js');
   const scanVariants = settings.mode === 'strong' ? [[112, .65]] : [[144, .78], [112, .65], [82, .48]];
   if (info.count > 60) throw new Error('Scan compression supports up to 60 pages per operation.');
@@ -95,7 +103,7 @@ async function imagesToPdf(files, settings, editor, requirements, check, progres
     progress('Preparing image ' + (index + 1) + ' of ' + files.length + '…');
     const metadata = await inspectFile(file);
     const draft = index === 0 ? editor : null;
-    const type = metadata.transparent ? 'image/png' : 'image/jpeg';
+    const type = metadata.transparent || metadata.type === 'image/png' && target == null ? 'image/png' : 'image/jpeg';
     const { blob } = await processImage(file, metadata, {
       type, width: draft?.width || '', height: draft?.height || '', ...draft?.resize,
       preparation: draft?.preparation?.present,
