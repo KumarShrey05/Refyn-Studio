@@ -3,6 +3,34 @@
 All notable changes to this project are documented in this file.
 The format follows Keep a Changelog and the project uses semantic versioning.
 
+## [1.5.0] - 2026-12-26
+
+### Added
+
+- PDF Editor for handling PDF documents
+- PDF compression, merging, and splitting capabilities
+- PDF page management (reorder, remove, rotate, insert)
+- Image to PDF conversion
+- PDF to Image export
+- PDF inspection for structure, size, and page details
+
+### Improved
+
+- Updated documentation for setup and usage
+- Enhanced file handling for multi-file upload fields
+
+### Changed
+
+- Updated dependencies to include pdf-lib and pdfjs-dist
+- Refined README structure and installation instructions
+
+### Known limitations
+
+- Image inspection capped at 32 MiB
+- Processing limits of 8,192 pixels per edge and 24 megapixels
+- Some websites may clear or ignore synthetic file selections
+- PDF operations restricted for encrypted or complex unsupported documents
+
 ## [1.4.0] - 2026-12-22
 
 ### Added
