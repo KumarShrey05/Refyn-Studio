@@ -21,12 +21,13 @@ export function FixApply({ target, image, file, fromWebsite, manual, customBase,
   const [output, setOutput] = useState(null);
   const [download, setDownload] = useState(null);
   const [checked, setChecked] = useState(false);
+  const [approval, setApproval] = useState(false);
   const resize = savedResize || editor?.resize || defaultResize;
   const state = editor?.preparation?.present;
   const preparation = state?.crop || state?.rotation ? { crop: state.crop, rotation: state.rotation } : undefined;
   const geometry = image?.width && preparationSize(image, preparation);
   const outputSettings = { width: editor?.width, height: editor?.height, type: editor?.type };
-  const configuration = JSON.stringify([manual, resize, customBase, preparation, outputSettings, prepared?.id, awaitingOutput]);
+  const configuration = JSON.stringify([manual, resize, customBase, preparation, outputSettings, prepared?.id, awaitingOutput, approval]);
   const operationKey = JSON.stringify([fromWebsite ? 'website' : sourceRevision, configuration]);
   const latestSettings = useRef(operationKey);
   latestSettings.current = operationKey;
@@ -121,18 +122,23 @@ export function FixApply({ target, image, file, fromWebsite, manual, customBase,
       }
       const input = prepared ? new File([prepared.blob], prepared.name, { type: prepared.type })
         : fromWebsite ? unpackFile(source) : file;
-      let result, blocked;
+      let result, blocked, needsApproval;
       if (document) {
         const name = prepared?.name || resolvedFilename(input.name, 'pdf', customBase, requirements.filename);
         result = { ...image, ...prepared, name, type: pdfType, size: input.size, blob: input };
       } else if (prepared && !blockingChecks(prepared, requirements).length) {
         result = prepared;
       } else {
-        ({ result, blocked } = await fixImage(input, requirements, checkCurrent,
-          { ...resize, customBase, preparation: prepared ? undefined : preparation, editor: prepared ? undefined : outputSettings }));
+        ({ result, blocked, needsApproval } = await fixImage(input, requirements, checkCurrent,
+          { ...resize, customBase, preparation: prepared ? undefined : preparation, editor: prepared ? undefined : outputSettings, allowQualityLoss: approval }));
       }
       checkCurrent();
       setOutput(result);
+      if (needsApproval) {
+        setStatus({ needsApproval: true, error: true,
+          message: 'No output meets the requirements at the protected quality. Stronger compression may reduce detail or transparency.' });
+        return;
+      }
       if (blocked) {
         const problems = blockingChecks(result, requirements).map(({ detail }) => detail);
         throw new Error('No suitable output found for this image within the processing limits. ' + problems.join(' '));
@@ -178,6 +184,10 @@ export function FixApply({ target, image, file, fromWebsite, manual, customBase,
           saveSettings({ resize: value });
         }} forbidPadding={requirements.forbidPadding} />
       </fieldset>}
+      {status?.needsApproval && <button type="button" className="secondary" onClick={() => {
+        setApproval(true);
+        setStatus({ message: 'Stronger compression enabled. Choose Fix & Apply to try again.' });
+      }}>Allow stronger compression</button>}
       {status?.busy && !status.committing && <button className="secondary" type="button" onClick={cancel}>Cancel</button>}
       {status && resultCurrent && (!output || status.error || status.busy) && <p className={status.error ? 'feedback' : 'muted'} role={status.error ? 'alert' : 'status'}>{status.message}</p>}
       {output && resultCurrent && (
