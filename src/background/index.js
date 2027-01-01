@@ -1,3 +1,4 @@
+import { setPanelMode } from '../services/panelMode.js';
 import { unpackFile } from '../services/fileTransfer.js';
 import { inspectPdf } from '../services/pdf.js';
 import { webOrigin } from '../services/sitePreferences.js';
@@ -16,6 +17,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       !sender.tab || !Number.isInteger(sender.tab.windowId)) {
     return;
   }
+  setPanelMode(sender.tab.windowId, 'website').catch(() => {});
   const open = chrome.sidePanel.open({ windowId: sender.tab.windowId });
   chrome.storage.session?.set({
     ['refyn-studio:frame:' + sender.tab.id]: { frameId: sender.frameId, documentId: message.documentId }
