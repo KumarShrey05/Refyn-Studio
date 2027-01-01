@@ -1,3 +1,4 @@
+import { supportsExtension, splitName } from './filenames.js';
 import { hasPdfHeader, isPdf } from './pdfFormat.js';
 import { drawOrientation, preparationSize } from './imagePreparation.js';
 import { imageType } from './preflight.js';
@@ -89,7 +90,7 @@ export function resizeLayout(source, target, method = 'fit') {
   return { x: (target.width - width) / 2, y: (target.height - height) / 2, width, height };
 }
 
-async function encode(canvas, type, { minBytes, maxBytes }, checkCurrent) {
+async function encode(canvas, type, { minBytes, maxBytes }, checkCurrent, minimumQuality) {
   const sample = async (quality) => {
     checkCurrent?.();
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, quality));
@@ -106,9 +107,9 @@ async function encode(canvas, type, { minBytes, maxBytes }, checkCurrent) {
 
   // Encoder sizes can be non-monotonic. Sample coarse points and then
   // refine the upper byte boundary with a fixed number of encodes.
-  let low = 0;
+  let low = minimumQuality;
   let high = 1;
-  const samples = checkCurrent ? [0, 0.25, 0.5, 0.75, 0.9] : [0];
+  const samples = [...new Set([minimumQuality, 0.25, 0.5, 0.75, 0.9])].filter((quality) => quality >= minimumQuality);
   for (let step = 0; step < 11; step++) {
     const quality = samples[step] ?? (low + high) / 2;
     const blob = await sample(quality);
@@ -118,24 +119,36 @@ async function encode(canvas, type, { minBytes, maxBytes }, checkCurrent) {
     }
     if (blob.size <= upper) low = Math.max(low, quality);
     else if (quality > low) high = Math.min(high, quality);
-    if (!checkCurrent && quality === 0 && blob.size > upper) break;
   }
   return { ...best, reached: !distance(best.blob.size) };
 }
 
-export async function processImage(file, original, { type, width, height, method = 'fit', background = 'transparent', forbidPadding = false, limits, checkCurrent, preparation }) {
+export function canReuseImage(file, original, { type, dimensions, preparation, background, limits = {} }) {
+  return !original.issue && original.type === type && normalizeMime(file.type) === type &&
+    supportsExtension(type, splitName(file.name).extension) &&
+    !preparation?.crop && !preparation?.rotation &&
+    dimensions.width === original.width && dimensions.height === original.height &&
+    !(original.transparent && background === 'white') &&
+    file.size >= (limits.minBytes ?? 0) && file.size <= (limits.maxBytes ?? Infinity);
+}
+
+export async function processImage(file, original, { type, width, height, method = 'fit', background = 'transparent', forbidPadding = false, limits = {}, checkCurrent, preparation, decoded, allowQualityLoss = false }) {
   if (!Object.hasOwn(outputFormats, type)) throw new Error('Select a supported output format.');
   if (file.size > maxBytes || !original.width || !original.height) throw new Error('Choose a readable image within 32 MiB.');
   assertDimensions(original.width, original.height);
   const crop = preparationSize(original, preparation);
   const dimensions = outputDimensions(crop, width, height);
+  checkCurrent?.();
+  if (canReuseImage(file, original, { type, dimensions, preparation, background, limits })) {
+    return { ...original, blob: file, quality: 1, reached: true, preserved: true };
+  }
   const canvas = document.createElement('canvas');
   canvas.width = dimensions.width;
   canvas.height = dimensions.height;
   const context = canvas.getContext('2d', { alpha: type !== 'image/jpeg' });
   if (!context) throw new Error('Chrome could not allocate the image canvas.');
   try {
-    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const bitmap = decoded || await createImageBitmap(file, { imageOrientation: 'from-image' });
     try {
       const layout = resizeLayout(crop, dimensions, method);
       if (forbidPadding && (layout.x > 0.001 || layout.y > 0.001)) {
@@ -174,9 +187,9 @@ export async function processImage(file, original, { type, width, height, method
         context.drawImage(bitmap, 0, 0);
       }
     } finally {
-      bitmap.close();
+      if (!decoded) bitmap.close();
     }
-    const { blob, quality, reached } = await encode(canvas, type, limits, checkCurrent);
+    const { blob, quality, reached } = await encode(canvas, type, limits, checkCurrent, allowQualityLoss ? 0 : 0.55);
     const originalExtension = /\.[^.]+$/.exec(file.name)?.[0] || '';
     const compatible = type === 'image/jpeg' ? /^\.(?:jpe?g|jfif|jpe)$/i.test(originalExtension)
       : originalExtension.toLowerCase() === '.' + outputFormats[type];
