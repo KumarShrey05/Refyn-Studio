@@ -1,3 +1,4 @@
+import { setPanelMode } from '../services/panelMode.js';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PanelRightOpen } from 'lucide-react';
@@ -9,10 +10,11 @@ import '../styles.css';
 function Popup() {
   const website = useWebsite();
   const [error, setError] = useState('');
-  async function openPanel() {
+  async function openPanel(mode) {
     setError('');
     try {
-      await chrome.sidePanel.open({ windowId: website.windowId });
+      const stored = setPanelMode(website.windowId, mode);
+      await Promise.all([stored, chrome.sidePanel.open({ windowId: website.windowId })]);
       window.close();
     } catch {
       setError('Chrome could not open the side panel. Try again from the toolbar.');
@@ -32,8 +34,11 @@ function Popup() {
             </ul>
           )}
         </section>
-        <button className="primary w-full" onClick={openPanel} disabled={website.windowId == null}>
+        <button className="primary w-full" onClick={() => openPanel('website')} disabled={website.windowId == null}>
           <PanelRightOpen size={16} aria-hidden="true" /> Open side panel
+        </button>
+        <button className="secondary w-full" onClick={() => openPanel('quick')} disabled={website.windowId == null}>
+          Quick Tools
         </button>
         {error && <p className="feedback" role="alert">{error}</p>}
       </main>
