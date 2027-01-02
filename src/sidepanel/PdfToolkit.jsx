@@ -299,7 +299,7 @@ export default function PdfToolkit({ file, metadata, extras, persisted, editor, 
           <Select label="Unit" value={settings.unit} onChange={(unit) => save({ unit })} options={ [['KB','KB'], ['MB','MB']] } />
         </div>}
         {settings.mode !== 'recommended' && <label className="flex gap-2 text-xs"><input type="checkbox" checked={settings.raster}
-          onChange={(event) => save({ raster: event.target.checked })} /> Allow stronger image-only compression if needed</label>}
+          onChange={(event) => save({ raster: event.target.checked })} /> Allow stronger compression if needed. Scanned pages may lose detail.</label>}
 
       </>}
       {settings.operation === 'split' && <Select label="Split method" value={settings.split} onChange={(split) => save({ split })}
@@ -331,7 +331,7 @@ export default function PdfToolkit({ file, metadata, extras, persisted, editor, 
         <Select label="Margin" value={settings.margin} onChange={(margin) => save({ margin })}
           options={ [['0','No Margin'], ['18','Narrow'], ['36','Normal'], ['54','Wide']] } />
       </>}
-      <button type="button" className="primary w-full" disabled={Boolean(disallowed) || settings.operation === 'merge' && files.length < 2}
+      <button type="button" className="primary w-full" disabled={outputs.length > 0 || Boolean(disallowed) || settings.operation === 'merge' && files.length < 2}
         onClick={prepare}>{progress ? running : action}</button>
 
     </fieldset>
