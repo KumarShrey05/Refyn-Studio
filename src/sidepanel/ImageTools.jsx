@@ -43,7 +43,7 @@ function ImageResult({ result, original, requirements }) {
   );
 }
 
-export function ImageTools({ file, metadata, requirements, detected, customBase, settings, saveSettings, children }) {
+export function ImageTools({ file, metadata, requirements, detected, customBase, settings, saveSettings, children, standalone = false }) {
   const [preferences] = useImagePreferences();
   const [draft, setDraft] = useState(settings || {});
   const [open, setOpen] = useState(false);
@@ -62,14 +62,15 @@ export function ImageTools({ file, metadata, requirements, detected, customBase,
   const [live, setLive] = useState(null);
   const [liveStatus, setLiveStatus] = useState(null);
   const queue = useRef(Promise.resolve());
-  const { width = '', height = '', compress = true, resize = defaultResize } = draft;
+  const processing = useRef(false);
+  const { width = '', height = '', compress = true, allowQualityLoss = false, resize = defaultResize } = draft;
   const history = draft.preparation;
   const preparation = history?.present || initialPreparation;
   const geometry = preparationSize(metadata, preparation);
   const transformed = Boolean(preparation.crop || preparation.rotation);
   const formats = encoders(requirements, file.name);
-  const type = draft.type || (transformed && formats.length
-    ? (formats.find((format) => format.type === metadata.type) || formats[0]).type : preferences?.type);
+  const originalFormat = formats.find((format) => format.type === metadata.type);
+  const type = draft.type || originalFormat?.type || (transformed ? formats[0]?.type : null) || preferences?.type;
   const targetWidth = width || (!height && transformed && requirements.width ? String(requirements.width) : '');
   const targetHeight = height || (!width && transformed && requirements.height ? String(requirements.height) : '');
   const cropDraft = draft.cropDraft || { rect: cropBounds(orientedSize(metadata, preparation.rotation), preparation.crop),
@@ -100,8 +101,8 @@ export function ImageTools({ file, metadata, requirements, detected, customBase,
   const nameIssue = type && !supportsExtension(type, splitName(name).extension)
     ? 'Choose an output format that matches the required filename extension.'
     : filenameIssue(name, requirements.filename);
-  const key = JSON.stringify([type, targetWidth, targetHeight, resize.method, resize.background, limits, requirements.forbidPadding, preparation]);
-  const options = { type, preparation, ...resize, width: targetWidth, height: targetHeight, limits, forbidPadding: requirements.forbidPadding };
+  const key = JSON.stringify([type, targetWidth, targetHeight, resize.method, resize.background, limits, requirements.forbidPadding, preparation, allowQualityLoss]);
+  const options = { type, preparation, ...resize, width: targetWidth, height: targetHeight, limits, forbidPadding: requirements.forbidPadding, allowQualityLoss };
 
   useEffect(() => {
     if (!open || !type || busy) return;
@@ -152,21 +153,19 @@ export function ImageTools({ file, metadata, requirements, detected, customBase,
   }
   async function prepare(event) {
     event.preventDefault();
-    if (!preferences || busy || nameIssue) return;
+    if (!preferences || processing.current || nameIssue) return;
+    processing.current = true;
     setError('');
     setResult(null);
     setBusy(true);
     try {
       await queue.current;
-      const changedName = name !== file.name && (type === metadata.type && !width && !height && !preparation.crop && !preparation.rotation &&
-        (!compress || (minBytes == null || file.size >= minBytes) && (maxBytes == null || file.size <= maxBytes)));
-      const image = changedName && !metadata.issue
-        ? { ...metadata, blob: file, reached: true }
-        : live?.key === key && !live.pending ? live.image : await processImage(file, metadata, options);
+      const image = live?.key === key && !live.pending ? live.image : await processImage(file, metadata, options);
       setResult({ ...image, name, key });
     } catch (cause) {
       setError(cause.message || 'The image could not be processed.');
     } finally {
+      processing.current = false;
       setBusy(false);
     }
   }
@@ -236,11 +235,11 @@ export function ImageTools({ file, metadata, requirements, detected, customBase,
               {hasLimits ? (
                 <div className="space-y-1">
                   <label className="flex items-center gap-2 text-xs">
-                    <input className="accent-teal-800" type="checkbox" checked={compress} onChange={(event) => edit('compress', event.target.checked)} /> Target the file size requirements
+                    <input className="accent-teal-800" type="checkbox" checked={compress} onChange={(event) => edit('compress', event.target.checked)} /> {standalone ? 'Use maximum size' : 'Target the file size requirements'}
                   </label>
                   {compress && <p className="muted">{minBytes !== null && maxBytes !== null ? formatSize(minBytes) + ' to ' + formatSize(maxBytes) : minBytes !== null ? 'At least ' + formatSize(minBytes) : 'At most ' + formatSize(maxBytes)}{type === 'image/png' ? ' · PNG uses lossless encoding.' : ''}</p>}
                 </div>
-              ) : <p className="muted">Set a file size requirement to target a specific size.</p>}
+              ) : <p className="muted">{standalone ? 'Set a maximum size above to compress to a limit.' : 'Set a file size requirement to target a specific size.'}</p>}
               {type === 'image/jpeg' && (metadata.transparent || mismatch && resize.method === 'fit' && resize.background === 'transparent') &&
                 <p className="muted">Transparent areas will be replaced with a white background when converted to JPEG.</p>}
               {nameIssue && <p className="feedback" role="status">{nameIssue}</p>}
@@ -255,6 +254,10 @@ export function ImageTools({ file, metadata, requirements, detected, customBase,
           issues={live?.key === key && !live.pending ? blockingChecks({ ...live.image, name }, requirements) : []}
           pending={live?.key === key && live.pending} error={liveStatus?.key === key ? liveStatus.error : null}
           processing={liveStatus?.key === key && liveStatus.processing} />}
+        {result?.key === key && !result.reached && !allowQualityLoss && type !== 'image/png' && <>
+          <p className="feedback">The size target needs stronger compression. Retrying may reduce image detail.</p>
+          <button className="secondary" type="button" onClick={() => edit('allowQualityLoss', true)}>Allow stronger compression</button>
+        </>}
         {result?.key === key && !nameIssue && <ImageResult result={{ ...result, name }} original={metadata} requirements={requirements} />}
         {children}
       </details>
